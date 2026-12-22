@@ -399,10 +399,10 @@ Verified locally on macOS (aarch64) with Rust 1.100.1 and Rust 1.94.0 (MSRV) on 
 | Supply chain | `cargo deny check` | advisories, bans, licenses, sources ok |
 | Spelling | `typos` | passed |
 
-Not verified locally: Docker image build/run (no Docker daemon on the machine; the
-`Dockerfile` follows the standard multi-stage pattern and CI has a `docker` job) and the
-GitHub Actions workflows themselves (they run on GitHub after the first push). Windows CI
-behaviour is configured but not exercised locally.
+Not verified locally: Docker image build/run (no Docker daemon on the machine) and the
+Windows/macOS hosted runners. The published repository's GitHub Actions CI ran all jobs
+successfully (quality, MSRV, macOS, Windows, supply-chain, spellcheck, template rename,
+cargo-generate and the Docker image build).
 
 ## Credits and sources
 
