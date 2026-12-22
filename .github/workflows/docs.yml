@@ -1,0 +1,69 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/configure-pages@v6
+      - name: Build rustdoc
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Create docs landing page
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+
+          metadata = json.loads(
+              subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], text=True)
+          )
+          links = []
+          for package in sorted(metadata["packages"], key=lambda item: item["name"]):
+              if any("lib" in target["kind"] for target in package["targets"]):
+                  crate = package["name"].replace("-", "_")
+                  links.append(f'<li><a href="{crate}/index.html">{package["name"]}</a></li>')
+          page = (
+              '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+              "<title>API documentation</title>"
+              "<style>body{font-family:system-ui,sans-serif;max-width:42rem;margin:4rem auto;padding:0 1.5rem;line-height:1.6}"
+              "code{background:#f1f5f9;padding:.1rem .35rem;border-radius:.25rem}</style></head><body>"
+              "<h1>Rust Clean Architecture CRUD API Template</h1>"
+              "<p>API documentation for the workspace crates:</p><ul>"
+              + "".join(links)
+              + "</ul><p>Start with <code>AGENTS.md</code>, <code>docs/architecture.md</code> and "
+              "<code>README.md</code> in the repository.</p></body></html>"
+          )
+          pathlib.Path("target/doc/index.html").write_text(page, encoding="utf-8")
+          PY
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/doc
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

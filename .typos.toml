@@ -1,0 +1,10 @@
+# Typos configuration (https://github.com/crate-ci/typos)
+[files]
+extend-exclude = ["target", ".git", "Cargo.lock"]
+
+[default]
+extend-ignore-re = [
+    # crate and placeholder identifiers
+    "example[-_]api[-_a-z]*",
+    "rust-clean-api-template",
+]

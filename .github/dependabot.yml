@@ -1,0 +1,13 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    ignore:
+      # The MSRV job pins dtolnay/rust-toolchain to 1.94.0 on purpose.
+      - dependency-name: "dtolnay/rust-toolchain"

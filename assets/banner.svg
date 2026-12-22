@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="rust-clean-api-template banner">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1224"/>
+      <stop offset="0.55" stop-color="#111c3a"/>
+      <stop offset="1" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fb923c"/>
+      <stop offset="1" stop-color="#f43f5e"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.05"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#94a3b8"/>
+    </marker>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .box-title { font-size: 13.5px; font-weight: 700; fill: #f8fafc; }
+      .box-sub { font-size: 10.5px; fill: #cbd5e1; }
+      .pill { font-size: 13px; fill: #e2e8f0; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="360" fill="url(#bg)"/>
+  <rect width="1280" height="360" fill="url(#grid)"/>
+  <circle cx="1180" cy="30" r="170" fill="#6366f1" fill-opacity="0.16"/>
+  <circle cx="60" cy="350" r="150" fill="#fb923c" fill-opacity="0.10"/>
+
+  <!-- Left: title and commands -->
+  <rect x="64" y="54" width="52" height="6" rx="3" fill="url(#accent)"/>
+  <text x="64" y="114" class="sans" fill="#f8fafc" font-size="43" font-weight="700" letter-spacing="-0.6">rust-clean-api-template</text>
+  <text x="64" y="152" class="sans" fill="#cbd5e1" font-size="19">Clean-architecture CRUD API · Axum · SQLx · SQLite · OpenAPI · Agent-ready</text>
+
+  <g class="mono">
+    <rect x="64" y="182" width="138" height="32" rx="16" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.18"/>
+    <text x="133" y="203" text-anchor="middle" class="pill">cargo run</text>
+    <rect x="214" y="182" width="138" height="32" rx="16" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.18"/>
+    <text x="283" y="203" text-anchor="middle" class="pill">make check</text>
+    <rect x="364" y="182" width="212" height="32" rx="16" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.18"/>
+    <text x="470" y="203" text-anchor="middle" class="pill">fill-template.sh my-api</text>
+    <rect x="588" y="182" width="166" height="32" rx="16" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.18"/>
+    <text x="671" y="203" text-anchor="middle" class="pill">cargo-generate</text>
+  </g>
+
+  <text x="64" y="264" class="mono" fill="#94a3b8" font-size="14">crates/domain · crates/application · crates/infrastructure</text>
+  <text x="64" y="288" class="mono" fill="#94a3b8" font-size="14">crates/api (example-api-http) · crates/server (example-api)</text>
+  <text x="64" y="322" class="mono" fill="#64748b" font-size="12.5">AGENTS.md + docs + skills · 36 tests · boundary gate · smoke test · zero external services</text>
+
+  <!-- Right: layered crate diagram -->
+  <g>
+    <!-- server -->
+    <rect x="880" y="38" width="340" height="46" rx="10" fill="#0f2b22" stroke="#34d399" stroke-opacity="0.7"/>
+    <text x="898" y="58" class="mono box-title">server <tspan class="box-sub" font-weight="400">· example-api</tspan></text>
+    <text x="898" y="73" class="mono box-sub">composition root · config · binary</text>
+
+    <!-- http and infrastructure -->
+    <rect x="880" y="108" width="164" height="50" rx="10" fill="#211a3a" stroke="#a78bfa" stroke-opacity="0.75"/>
+    <text x="894" y="128" class="mono box-title">http</text>
+    <text x="894" y="143" class="mono box-sub">Axum · DTOs · OpenAPI</text>
+
+    <rect x="1056" y="108" width="164" height="50" rx="10" fill="#0f2434" stroke="#38bdf8" stroke-opacity="0.75"/>
+    <text x="1070" y="128" class="mono box-title">infrastructure</text>
+    <text x="1070" y="143" class="mono box-sub">SQLite · SystemClock</text>
+
+    <!-- application -->
+    <rect x="880" y="182" width="340" height="46" rx="10" fill="#2a2212" stroke="#fbbf24" stroke-opacity="0.75"/>
+    <text x="898" y="202" class="mono box-title">application</text>
+    <text x="898" y="217" class="mono box-sub">TodoService use cases</text>
+
+    <!-- domain -->
+    <rect x="880" y="252" width="340" height="50" rx="10" fill="#2c1710" stroke="#fb923c" stroke-opacity="0.85"/>
+    <text x="898" y="272" class="mono box-title">domain</text>
+    <text x="898" y="287" class="mono box-sub">Todo · value objects · errors · ports</text>
+
+    <!-- arrows: dependencies point inward -->
+    <g fill="none" stroke="#94a3b8" stroke-opacity="0.75" stroke-width="1.4" marker-end="url(#arrow)">
+      <path d="M1010 84 C1010 94, 962 96, 962 108"/>
+      <path d="M1090 84 C1090 94, 1138 96, 1138 108"/>
+      <path d="M962 158 L962 182"/>
+      <path d="M900 158 C868 188, 868 224, 900 252"/>
+      <path d="M1138 158 C1138 198, 1200 196, 1200 252"/>
+      <path d="M1050 228 L1050 252"/>
+    </g>
+  </g>
+</svg>

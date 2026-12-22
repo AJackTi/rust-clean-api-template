@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a problem with the template, example API, tests, docs or CI
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands, requests or a minimal change needed to reproduce the problem.
+      placeholder: |
+        1. Run `cargo run --bin example-api`
+        2. Send `curl ...`
+        3. See error ...
+    validations:
+      required: true
+  - type: input
+    id: rust-version
+    attributes:
+      label: Rust version
+      placeholder: output of `rustc --version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15 / Ubuntu 24.04 / Windows 11
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: Paste compiler, clippy, test or script output.
+      render: shell

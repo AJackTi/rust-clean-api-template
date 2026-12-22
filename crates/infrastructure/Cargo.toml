@@ -1,0 +1,22 @@
+[package]
+name = "example-api-infrastructure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Outbound adapters: SQLite repository and system clock"
+
+[dependencies]
+async-trait.workspace = true
+time.workspace = true
+example-api-domain.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

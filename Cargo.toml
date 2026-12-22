@@ -1,0 +1,104 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain",
+    "crates/application",
+    "crates/infrastructure",
+    "crates/api",
+    "crates/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+repository = "https://github.com/AJackTi/rust-clean-api-template"
+
+[workspace.dependencies]
+# Workspace crates. The dependency rule is enforced by `scripts/check-boundaries.py`:
+#   domain <- application <- infrastructure
+#                      \------ <- http (inbound adapter)
+#   server (composition root) depends on all of them.
+example-api-domain = { path = "crates/domain", version = "0.1.0" }
+example-api-application = { path = "crates/application", version = "0.1.0" }
+example-api-infrastructure = { path = "crates/infrastructure", version = "0.1.0" }
+example-api-http = { path = "crates/api", version = "0.1.0" }
+
+# External crates (one version for the whole workspace)
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.8"
+dotenvy = "0.15"
+http-body-util = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "time", "macros"] }
+tempfile = "3"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["request-id", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+utoipa = { version = "6.0", features = ["axum_extras", "macros"] }
+utoipa-swagger-ui = { version = "10", default-features = false, features = ["axum", "vendored"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+
+# Lint policy shared by every crate (adapted from
+# https://github.com/morganlinton/BeautifulRust `lints/lints.toml`).
+# Enforce in CI with: cargo clippy --workspace --all-targets --all-features -- -D warnings
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+unwrap_used = "warn"
+expect_used = "allow"
+panic_in_result_fn = "warn"
+missing_panics_doc = "warn"
+missing_errors_doc = "warn"
+missing_assert_message = "warn"
+
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"
+clone_on_ref_ptr = "warn"
+redundant_clone = "warn"
+rc_buffer = "warn"
+
+exhaustive_enums = "warn"
+
+string_add = "warn"
+wildcard_imports = "warn"
+
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+as_conversions = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+module_inception = "allow"
+enum_glob_use = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"

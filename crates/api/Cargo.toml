@@ -1,0 +1,22 @@
+[package]
+name = "example-api-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Inbound HTTP adapter: Axum router, handlers, DTOs and OpenAPI docs"
+
+[dependencies]
+example-api-application.workspace = true
+axum.workspace = true
+time.workspace = true
+example-api-domain.workspace = true
+serde.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+utoipa-swagger-ui.workspace = true
+
+[lints]
+workspace = true

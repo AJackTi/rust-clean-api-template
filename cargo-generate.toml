@@ -1,0 +1,7 @@
+# cargo-generate configuration: `cargo generate --git <repo> --name my-api`
+# runs the post hook below, which renames the template to the chosen project name.
+[template]
+cargo_generate_version = ">=0.22.0"
+
+[hooks]
+post = ["scripts/cargo-generate-post.rhai"]

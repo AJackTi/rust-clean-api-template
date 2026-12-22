@@ -1,0 +1,17 @@
+[package]
+name = "example-api-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Domain entities, value objects and ports (no framework or database dependencies)"
+
+[dependencies]
+async-trait.workspace = true
+time.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

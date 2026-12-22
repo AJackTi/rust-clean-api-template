@@ -1,0 +1,20 @@
+# Clippy configuration (see docs/architecture.md and AGENTS.md).
+# A bool argument at a call site is unreadable; prefer a two-variant enum or
+# two methods instead.
+max-fn-params-bools = 0
+
+# Tests use unwrap/println as assertions and diagnostics.
+allow-unwrap-in-tests = true
+allow-print-in-tests = true
+
+# Product and protocol names that should not be flagged as missing backticks.
+doc-valid-idents = [
+    "SQLite",
+    "OpenAPI",
+    "Swagger",
+    "CRUD",
+    "Axum",
+    "SQLx",
+    "Todo",
+    "..",
+]
