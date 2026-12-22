@@ -195,3 +195,41 @@ async fn ping_reports_health_and_closed_pool_fails() {
         "closed pool must fail the readiness check"
     );
 }
+
+#[tokio::test]
+async fn file_databases_use_wal_and_normal_synchronous() {
+    let (repository, _dir) = repository().await;
+
+    let journal_mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+        .fetch_one(repository.pool())
+        .await
+        .expect("journal_mode pragma is readable");
+    assert_eq!(
+        journal_mode.to_ascii_lowercase(),
+        "wal",
+        "file-backed databases must use WAL journaling"
+    );
+
+    let synchronous: i64 = sqlx::query_scalar("PRAGMA synchronous")
+        .fetch_one(repository.pool())
+        .await
+        .expect("synchronous pragma is readable");
+    assert_eq!(synchronous, 1, "synchronous must be NORMAL (1) in WAL mode");
+}
+
+#[tokio::test]
+async fn in_memory_database_roundtrips_todos() {
+    let repository = SqliteTodoRepository::connect("sqlite::memory:")
+        .await
+        .expect("in-memory database should connect and migrate");
+    let created = todo("In memory", 1_700_000_000);
+
+    repository.insert(&created).await.expect("insert succeeds");
+    let loaded = repository
+        .find_by_id(created.id())
+        .await
+        .expect("find succeeds")
+        .expect("todo exists");
+
+    assert_eq!(loaded, created, "in-memory database must round-trip todos");
+}

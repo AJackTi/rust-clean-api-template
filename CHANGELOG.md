@@ -23,17 +23,21 @@ All notable changes to this template are documented here. The format follows
 - SQLx 0.9 SQLite persistence (`SqliteTodoRepository`) using runtime-checked queries over
   static SQL literals, so the workspace builds and tests without a database server or
   `DATABASE_URL`; bundled SQLite is the patched 3.54+ series and timestamps use the
-  maintained `time` crate.
+  maintained `time` crate. File-backed databases use WAL journaling with
+  `synchronous = NORMAL`; in-memory databases use a single connection.
+- OpenAPI schemas mark todo ids as `format: uuid` and timestamps as `format: date-time`.
 - `AppConfig` (`BIND_ADDR`, `DATABASE_URL`, `RUST_LOG`), `.env` loading and graceful
   shutdown on `Ctrl-C`/`SIGTERM`.
-- Test suite: 36 tests across domain unit, application use-case (in-memory fake +
+- Test suite: 38 tests across domain unit, application use-case (in-memory fake +
   deterministic clock), repository integration (temporary SQLite + real migrations) and
   end-to-end HTTP integration (`tower::ServiceExt::oneshot`) layers.
 - Quality gates: strict workspace lints (clippy `all` + `pedantic` + custom policy,
   `missing_docs`, `#![forbid(unsafe_code)]`), rustfmt, rustdoc `-D warnings`, `deny.toml`,
   `.typos.toml`, `Makefile` (`make check`, `make audit`) and CI workflows (quality, MSRV
-  1.94, macOS/Windows, cargo-deny, typos, Docker build, template rename, cargo-generate).
-- Template mechanics: `scripts/fill-template.sh` one-command placeholder rename,
+  1.94, macOS/Windows, cargo-deny, typos, Docker build, template rename, cargo-generate)
+  with least-privilege `contents: read` permissions and per-job timeouts.
+- Template mechanics: `scripts/fill-template.sh` one-command placeholder rename (covers
+  docs, CI and `.agents/` skill files and prints an owner-URL reminder),
   `cargo-generate.toml` + `scripts/cargo-generate-post.rhai` hook, `scripts/smoke-test.sh`
   real-binary end-to-end test, `scripts/check-boundaries.py` dependency-rule check.
 - Agent-facing docs: `AGENTS.md`, `docs/architecture.md`, `docs/adding-a-resource.md`,

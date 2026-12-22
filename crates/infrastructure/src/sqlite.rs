@@ -11,7 +11,7 @@ use example_api_domain::{
     ListTodosQuery, RepositoryError, Todo, TodoDescription, TodoId, TodoPage, TodoRepository,
     TodoTitle,
 };
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{FromRow, SqlitePool};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -36,22 +36,28 @@ impl SqliteTodoRepository {
     /// Connects to the `SQLite` database at `database_url`, creates the database
     /// file when missing, and applies the embedded migrations.
     ///
+    /// File-backed databases use WAL journaling with `synchronous = NORMAL` so
+    /// readers do not block writers and writes stay durable across application
+    /// crashes. In-memory databases use a single connection instead.
+    ///
     /// # Errors
     ///
     /// Returns [`RepositoryError`] when the URL is invalid, the database cannot
     /// be opened, or a migration fails.
     pub async fn connect(database_url: &str) -> Result<Self, RepositoryError> {
-        let options = SqliteConnectOptions::from_str(database_url)
+        let is_memory = database_url.contains(":memory:");
+        let mut options = SqliteConnectOptions::from_str(database_url)
             .map_err(|error| to_repository_error(&error))?
             .create_if_missing(true)
             .foreign_keys(true);
+        if !is_memory {
+            options = options
+                .journal_mode(SqliteJournalMode::Wal)
+                .synchronous(SqliteSynchronous::Normal);
+        }
         // An in-memory database lives inside a single connection, so the pool
         // must not open more than one (file-backed databases use a small pool).
-        let max_connections = if database_url.contains(":memory:") {
-            1
-        } else {
-            5
-        };
+        let max_connections = if is_memory { 1 } else { 5 };
         let pool = SqlitePoolOptions::new()
             .max_connections(max_connections)
             .connect_with(options)

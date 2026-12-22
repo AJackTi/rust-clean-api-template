@@ -65,6 +65,6 @@ editing. The rules live in `AGENTS.md` and `docs/architecture.md`.
   depends only on `domain`; `crates/api` depends only on `domain` + `application`.
 - No `unwrap()` outside tests; use `expect("<reason>")` for intentional panics only.
 - Public items need docs; fallible public functions need `# Errors`.
-- Keep placeholder names (`example-api`, `example_api`, `rust-clean-api-template`) intact
-  so `scripts/fill-template.sh` and `cargo-generate` keep working.
+- Keep project naming consistent: package, crate and module names derive from the project
+  name chosen when the template is generated; do not introduce a second project prefix.
 - Report exact commands run and their results; do not claim checks you did not run.

@@ -49,7 +49,8 @@ The server reads `BIND_ADDR` (default `127.0.0.1:8080`) and `DATABASE_URL`
    public functions have `# Errors`, no `unwrap()` outside tests, intentional panics use
    `expect("<reason>")`, and all crates use `#![forbid(unsafe_code)]`.
 5. **Persistence.** Schema changes are new migration files in
-   `crates/infrastructure/migrations/`; never edit an applied migration. Queries are
+   `crates/infrastructure/migrations/`; never edit an applied migration. File-backed
+   SQLite connections use WAL journaling and `synchronous = NORMAL`. Queries are
    runtime-checked (`sqlx::query` / `query_as`) so the workspace builds without a database;
    pass only static SQL literals (sqlx 0.9 rejects dynamic SQL strings) and always bind
    parameters. Row mapping re-validates data through domain constructors.
@@ -59,8 +60,9 @@ The server reads `BIND_ADDR` (default `127.0.0.1:8080`) and `DATABASE_URL`
 7. **Tests are the proof.** Add unit tests for domain/application rules, repository tests
    for SQL, and end-to-end HTTP tests for routes. Run `make check` before claiming done.
 8. **Keep the template renovatable.** `scripts/fill-template.sh` and
-   `cargo-generate.toml` rename only the placeholders `example-api`, `example_api` and
-   `rust-clean-api-template`; do not hard-code other project-specific names outside them.
+   `cargo-generate.toml` rewrite the template placeholders across every text file
+   (including `.agents/`); derive new package, crate and module names from the existing
+   project prefix instead of hard-coding a second project name.
 
 ## Adding a feature
 

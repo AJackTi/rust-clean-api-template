@@ -70,7 +70,7 @@ What this template adds on top of the references:
 - **Boundaries you can run.** `scripts/check-boundaries.py` reads `cargo metadata` and
   fails CI if any crate depends on a layer it should not.
 - **One complete slice, not stubs.** Validation, pagination, filtering, PATCH semantics,
-  request IDs, a uniform error envelope, OpenAPI + Swagger UI, graceful shutdown, 36 tests
+  request IDs, a uniform error envelope, OpenAPI + Swagger UI, graceful shutdown, 38 tests
   and a real-binary smoke test.
 - **Template mechanics tested in CI.** Renaming via script and generating via
   `cargo-generate` both run the full test suite in CI.
@@ -115,8 +115,8 @@ crates/
   domain/                    example-api-domain: Todo, TodoTitle, TodoDescription, TodoId,
                              DomainError, TodoRepository + Clock ports (no framework deps)
   application/               example-api-application: TodoService use cases and errors
-  infrastructure/            example-api-infrastructure: SqliteTodoRepository, SystemClock,
-                             migrations/ (embedded with sqlx::migrate!)
+  infrastructure/            example-api-infrastructure: SqliteTodoRepository (WAL for
+                             file databases), SystemClock, migrations/ (embedded)
   api/                       example-api-http: DTOs, handlers, ApiError, router, ApiDoc,
                              Swagger UI, request-id + trace middleware
   server/                    example-api: AppConfig, build_state/build_app/run, main.rs,
@@ -252,7 +252,8 @@ Todo shape:
 }
 ```
 
-List responses are `{ "items": [...], "total": 3, "limit": 20, "offset": 0 }`.
+List responses are `{ "items": [...], "total": 3, "limit": 20, "offset": 0 }`. The
+OpenAPI schema marks `id` as `format: uuid` and timestamps as `format: date-time`.
 
 ### Error envelope
 
@@ -296,12 +297,12 @@ make audit          # cargo deny check + typos (optional tools)
 |---|---|---|
 | Domain unit tests (`crates/domain`) | 6 | Trimming, character-count boundaries, UUID parsing, partial update semantics |
 | Application unit tests (`crates/application`) | 13 | Use cases against an in-memory fake repository + fixed clock; validation before lookup; pagination/filtering/clamping; error propagation |
-| Repository integration tests (`crates/infrastructure/tests`) | 6 | Real SQL + embedded migrations against a temporary SQLite file |
+| Repository integration tests (`crates/infrastructure/tests`) | 8 | Real SQL, embedded migrations, WAL/synchronous settings and in-memory mode against temporary SQLite files |
 | Server config tests (`crates/server/src/config.rs`) | 4 | Defaults, overrides, invalid socket address, empty database URL |
 | HTTP integration tests (`crates/server/tests/todos_api.rs`) | 7 | Full stack with real SQLite via `tower::ServiceExt::oneshot`: CRUD lifecycle, `Location` header, error envelope, invalid ids/queries, oversized body, unknown routes/methods, OpenAPI + Swagger UI |
 | Smoke test (`scripts/smoke-test.sh`) | — | The compiled binary over real TCP and a throwaway database file |
 
-**36 tests** run with plain `cargo test --workspace --all-features` (no network, Docker or
+**38 tests** run with plain `cargo test --workspace --all-features` (no network, Docker or
 environment variables). CI additionally runs on Rust 1.94 (MSRV), macOS and Windows,
 `cargo-deny`, `typos`, a Docker image build, the rename script flow and `cargo-generate`.
 
@@ -339,10 +340,11 @@ prove their work without guessing.
 
 The script rewrites the placeholders `example-api` → `catalog-api`,
 `example_api` → `catalog_api` and `rust-clean-api-template` → your repo name across every
-text file (crate/package names, imports, docs, CI, scripts, Dockerfile, banner), then runs
-`cargo fmt`, all tests and the boundary check to prove the renamed workspace builds. Add
-`--no-test` to skip verification (used by the cargo-generate hook). It refuses to run with
-the placeholder name and validates kebab-case project names.
+text file (crate/package names, imports, docs, CI, scripts, Dockerfile, banner,
+`.agents/`), prints a reminder to update owner-specific URLs, then runs `cargo fmt`, all
+tests and the boundary check to prove the renamed workspace builds. Add `--no-test` to
+skip verification (used by the cargo-generate hook). It refuses to run with the
+placeholder name and validates kebab-case project names.
 
 With cargo-generate, the `post` hook in `cargo-generate.toml` runs the same rename for
 you, so `cargo generate --git <repo> --name my-api --allow-commands` produces a
@@ -387,8 +389,8 @@ Verified locally on macOS (aarch64) with Rust 1.100.1 and Rust 1.94.0 (MSRV) on 
 |---|---|---|
 | Formatting | `cargo fmt --all -- --check` | clean |
 | Lints | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | clean |
-| Tests (stable 1.100.1) | `cargo test --workspace --all-features` | 36 passed, 0 failed |
-| Tests (MSRV 1.94.0) | `cargo +1.94.0 test --workspace --all-features` | 36 passed, 0 failed |
+| Tests (stable 1.100.1) | `cargo test --workspace --all-features` | 38 passed, 0 failed |
+| Tests (MSRV 1.94.0) | `cargo +1.94.0 test --workspace --all-features` | 38 passed, 0 failed |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` | clean (0 warnings) |
 | Architecture boundaries | `python3 scripts/check-boundaries.py` | 5 crates pass |
 | Smoke test (real binary) | `bash scripts/smoke-test.sh` | passed |

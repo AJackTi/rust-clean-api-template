@@ -119,7 +119,8 @@ a deterministic clock.
 
 - `SqliteTodoRepository::connect(database_url)` parses the SQLx SQLite URL, enables
   `create_if_missing` and foreign keys, opens a pool (5 connections for files, 1 for
-  in-memory databases), then applies embedded migrations from
+  in-memory databases), configures file-backed pools with WAL journaling and
+  `synchronous = NORMAL`, then applies embedded migrations from
   `crates/infrastructure/migrations/` via `sqlx::migrate!`. `from_pool` is available for
   tests or custom pool setup.
 - Queries use runtime-checked `sqlx::query` / `query_as` with static SQL literals and
@@ -134,6 +135,7 @@ a deterministic clock.
 
 - `dto.rs`: request/response types with `serde` and `utoipa::ToSchema`. Transport field
   names are `snake_case`; timestamps are RFC 3339 UTC strings (`created_at`, `updated_at`).
+  The OpenAPI schema marks `id` as `format: uuid` and timestamps as `format: date-time`.
 - `handlers.rs`: thin Axum handlers. JSON/query rejections are caught as
   `Result<Json<T>, JsonRejection>` / `Result<Query<T>, QueryRejection>` and converted to
   the uniform error envelope. Path ids are parsed explicitly so an invalid UUID yields a
@@ -228,8 +230,10 @@ CREATE INDEX IF NOT EXISTS idx_todos_created_at ON todos (created_at);
   repository tests (and at runtime), not at compile time. To upgrade a query to
   `sqlx::query!` compile-time checking, run `cargo sqlx prepare` with a migrated database
   and commit `.sqlx/`; the higher layers do not change.
-- For production SQLite tuning, consider enabling WAL mode and a busy timeout in
-  `SqliteTodoRepository::connect`; the template keeps defaults so tests stay simple.
+- File-backed pools use WAL journaling with `synchronous = NORMAL` so readers do not
+  block writers while writes survive process crashes; SQLx's default 5-second busy timeout
+  handles writer contention. In-memory databases use one connection and the default
+  in-memory journal mode.
 
 ## HTTP contract
 
@@ -309,9 +313,9 @@ Database errors are logged at `ERROR` without exposing details in responses.
 |---|---|---|
 | Domain unit tests (6) | `crates/domain/src/todo.rs` | Value-object trimming/length limits (characters not bytes), errors, partial update semantics |
 | Application unit tests (13) | `crates/application/src/todo.rs` | Use cases against an in-memory fake repository and deterministic clock: validation before lookup, pagination/clamping/filtering, error propagation |
-| Repository integration tests (6) | `crates/infrastructure/tests/sqlite_repository.rs` | Real SQL and embedded migrations on a temporary SQLite database |
+| Repository integration tests (8) | `crates/infrastructure/tests/sqlite_repository.rs` | Real SQL, embedded migrations, WAL/synchronous settings and in-memory mode on temporary SQLite databases |
 | Server config tests (4) | `crates/server/src/config.rs` | Defaults, overrides, invalid socket address, empty database URL |
-| HTTP integration tests (7) | `crates/server/tests/todos_api.rs` | Full stack through `tower::ServiceExt::oneshot`: CRUD lifecycle, `Location` header, validation, malformed JSON, oversized body, bad ids, pagination, unknown route/method, OpenAPI/Swagger UI |
+| HTTP integration tests (7) | `crates/server/tests/todos_api.rs` | Full stack through `tower::ServiceExt::oneshot`: CRUD lifecycle, `Location` header, validation, malformed JSON, oversized body, bad ids, pagination, unknown route/method, OpenAPI formats and Swagger UI |
 | Smoke test | `scripts/smoke-test.sh` | The compiled binary over real TCP: startup, health, CRUD, error envelope, OpenAPI, Swagger UI |
 | Boundary check | `scripts/check-boundaries.py` | Dependency rule from the actual `cargo metadata` |
 

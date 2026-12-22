@@ -11,8 +11,8 @@
 #   # repo name `rust-clean-api-template` -> `catalog-api`
 #
 # `repo-name` defaults to `project-name`. The script rewrites every text file in
-# the repository (except `.git/`, `target/`, `.agents/` and itself), then runs
-# `cargo fmt` and `cargo test` to prove the renamed workspace still builds.
+# the repository (except `.git/`, `target/` and itself), then runs `cargo fmt`
+# and `cargo test` to prove the renamed workspace still builds.
 # Pass `--no-test` to skip the format/test step (used by the cargo-generate hook).
 set -euo pipefail
 
@@ -83,7 +83,7 @@ import sys
 
 project_name, crate_ident, repo_name = sys.argv[1:4]
 root = pathlib.Path(".")
-skip_dirs = {".git", "target", ".agents"}
+skip_dirs = {".git", "target"}
 skip_files = {pathlib.Path("scripts/fill-template.sh")}
 skip_suffixes = {".db", ".db-shm", ".db-wal", ".sqlite", ".png", ".jpg", ".jpeg", ".gif", ".ico"}
 replacements = {
@@ -126,3 +126,6 @@ if [[ "$RUN_TESTS" -eq 1 ]]; then
 else
     echo "renamed to ${PROJECT_NAME} (${CRATE_IDENT}); run 'cargo test' to verify"
 fi
+
+echo "note: URLs still use the template owner; update README badges/links,"
+echo "      Cargo.toml repository, .github/ISSUE_TEMPLATE/config.yml and LICENSE for your account."

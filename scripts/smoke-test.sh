@@ -167,6 +167,12 @@ expect(
 # OpenAPI document and Swagger UI
 status, _, spec = call("GET", "/api-docs/openapi.json")
 expect(status == 200 and "/api/v1/todos" in spec.get("paths", {}), f"OpenAPI document: {status}")
+todo_props = spec["components"]["schemas"]["TodoResponse"]["properties"]
+expect(todo_props["id"].get("format") == "uuid", f"OpenAPI id format: {todo_props['id']}")
+expect(
+    todo_props["created_at"].get("format") == "date-time",
+    f"OpenAPI timestamp format: {todo_props['created_at']}",
+)
 status, _, _ = call("GET", "/swagger-ui/")
 expect(status == 200, f"Swagger UI: {status}")
 

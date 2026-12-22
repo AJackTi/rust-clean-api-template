@@ -57,7 +57,7 @@ pub struct ListTodosQuery {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct TodoResponse {
     /// Todo identifier (UUID).
-    #[schema(example = "7dcad0bc-51c2-d2ee-f972-7028fb56b548")]
+    #[schema(format = "uuid", example = "7dcad0bc-51c2-d2ee-f972-7028fb56b548")]
     pub id: String,
     /// Todo title.
     #[schema(example = "Write the architecture guide")]
@@ -68,10 +68,10 @@ pub struct TodoResponse {
     /// Completion flag.
     pub completed: bool,
     /// Creation timestamp in RFC 3339 format (UTC).
-    #[schema(example = "2026-12-22T10:00:00Z")]
+    #[schema(format = DateTime, example = "2026-12-22T10:00:00Z")]
     pub created_at: String,
     /// Last update timestamp in RFC 3339 format (UTC).
-    #[schema(example = "2026-12-22T10:05:00Z")]
+    #[schema(format = DateTime, example = "2026-12-22T10:05:00Z")]
     pub updated_at: String,
 }
 

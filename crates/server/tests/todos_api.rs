@@ -349,9 +349,15 @@ async fn openapi_spec_and_swagger_ui_are_served() {
         spec.body["paths"]["/api/v1/todos/{id}"].is_object(),
         "item route is documented"
     );
-    assert!(
-        spec.body["components"]["schemas"]["TodoResponse"].is_object(),
-        "schemas are documented"
+    let todo_schema = &spec.body["components"]["schemas"]["TodoResponse"];
+    assert!(todo_schema.is_object(), "schemas are documented");
+    assert_eq!(
+        todo_schema["properties"]["id"]["format"], "uuid",
+        "todo ids must be documented as UUID strings"
+    );
+    assert_eq!(
+        todo_schema["properties"]["created_at"]["format"], "date-time",
+        "timestamps must be documented as date-time strings"
     );
 
     let (status, _headers, bytes) = send_raw(&app, Method::GET, "/swagger-ui/", None).await;
