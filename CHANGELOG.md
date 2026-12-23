@@ -4,6 +4,44 @@ All notable changes to this template are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-23
+
+### Added
+
+- **Optimistic concurrency**: `Todo` carries a monotonic `version` (starting at 1) and
+  `TodoRepository::update`/`delete` are version-guarded writes returning `WriteOutcome`
+  (`Applied`, `NotFound`, `VersionConflict`).
+- HTTP `ETag: "<version>"` on single-resource responses and required `If-Match` on
+  `PATCH`/`DELETE` (quoted version or `*`), with new error codes `invalid_if_match` (400),
+  `precondition_failed` (412) and `precondition_required` (428); OpenAPI documents the new
+  header and responses.
+- **Optional PostgreSQL adapter** behind the `postgres` Cargo feature
+  (`PostgresTodoRepository`), with its own migration directory
+  (`crates/infrastructure/migrations_postgres/`), UUID/BOOLEAN/BIGINT/TIMESTAMPTZ schema
+  and tests in `crates/infrastructure/tests/postgres_repository.rs` and
+  `crates/server/tests/postgres_api.rs` (2 ignored tests).
+- `example-api` now has `sqlite` (default) and `postgres` features; `build_state` selects
+  the adapter from the `DATABASE_URL` scheme and fails clearly when the required feature
+  is missing.
+- CI `postgres` job with a PostgreSQL 17 service container, PostgreSQL-only build check,
+  and dual SQLite/PostgreSQL Docker builds (`--build-arg FEATURES=postgres`).
+- `Makefile` `test-postgres` target; `.env.example` documents the PostgreSQL URL.
+- New tests: version increments and stale/wildcard/conflict cases in domain, application,
+  SQLite repository and HTTP layers (45 tests run by default, 2 PostgreSQL tests ignored
+  until `TEST_DATABASE_URL` is set).
+
+### Changed
+
+- SQLite migration `20261223000001_add_todo_version.sql` adds `version INTEGER NOT NULL
+  DEFAULT 1`; existing rows start at version 1.
+- API responses include `version`; `TodoResponse` OpenAPI schema documents it.
+- `PATCH`/`DELETE` requests without `If-Match` now return `428` (previously succeeded
+  without a version guard).
+- Workspace version bumped to `0.2.0`; OpenAPI `info.version` now comes from
+  `CARGO_PKG_VERSION`.
+- Documentation (README, architecture, adding-a-resource, AGENTS, CONTRIBUTING,
+  publishing checklist, banner) updated for both backends and optimistic concurrency.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

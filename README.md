@@ -6,6 +6,7 @@
 ![License MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Axum 0.8](https://img.shields.io/badge/axum-0.8-4f46e5)
 ![SQLite embedded](https://img.shields.io/badge/SQLite-embedded-003b57?logo=sqlite&logoColor=white)
+![PostgreSQL optional](https://img.shields.io/badge/PostgreSQL-optional-4169e1?logo=postgresql&logoColor=white)
 ![OpenAPI](https://img.shields.io/badge/OpenAPI-utoipa-6b7280)
 ![Agent ready](https://img.shields.io/badge/agents-AGENTS.md%20%2B%20skills-16a34a)
 ![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)
@@ -16,8 +17,9 @@
 A production-shaped, **verifiable** Rust template for a clean-architecture CRUD HTTP API,
 built for both humans and coding agents. Five workspace crates enforce the dependency rule
 at compile time, one complete `Todo` slice demonstrates every layer end to end (Axum,
-SQLx/SQLite, utoipa/OpenAPI), and the whole template runs with **zero external services**:
-`git clone` → `cargo test` just works.
+SQLx/SQLite by default with an optional PostgreSQL feature, utoipa/OpenAPI, optimistic
+concurrency via `ETag`/`If-Match`), and the whole template runs with **zero external
+services** in its default configuration: `git clone` → `cargo test` just works.
 
 **Use this template** — click *Use this template* on GitHub and rename it in one command:
 
@@ -65,13 +67,17 @@ starter** work and leaves out the vendor-specific weight.
 
 What this template adds on top of the references:
 
-- **Zero-setup by default.** SQLite is embedded and migrations are compiled into the
-  binary, so tests, the smoke test and local development need no Docker or database server.
+- **Zero-setup by default, PostgreSQL when you need it.** SQLite is embedded and
+  migrations are compiled into the binary, so tests, the smoke test and local development
+  need no Docker or database server. Build `--features postgres` (or
+  `--no-default-features --features postgres`) and point `DATABASE_URL` at PostgreSQL to
+  swap the adapter without touching domain, application or HTTP code.
 - **Boundaries you can run.** `scripts/check-boundaries.py` reads `cargo metadata` and
   fails CI if any crate depends on a layer it should not.
 - **One complete slice, not stubs.** Validation, pagination, filtering, PATCH semantics,
-  request IDs, a uniform error envelope, OpenAPI + Swagger UI, graceful shutdown, 38 tests
-  and a real-binary smoke test.
+  optimistic concurrency (`version` + `ETag`/`If-Match`, `412`/`428`), request IDs, a
+  uniform error envelope, OpenAPI + Swagger UI, graceful shutdown, 45 default tests
+  (+2 PostgreSQL integration tests) and a real-binary smoke test.
 - **Template mechanics tested in CI.** Renaming via script and generating via
   `cargo-generate` both run the full test suite in CI.
 - **Agent-native from day one.** A short `AGENTS.md`, three durable docs, a project skill
@@ -84,7 +90,7 @@ flowchart LR
     server["crates/server<br/>example-api<br/>composition root + binary"]
     http["crates/api<br/>example-api-http<br/>Axum · DTOs · OpenAPI · errors"]
     app["crates/application<br/>example-api-application<br/>TodoService use cases"]
-    infra["crates/infrastructure<br/>example-api-infrastructure<br/>SqliteTodoRepository · SystemClock"]
+    infra["crates/infrastructure<br/>example-api-infrastructure<br/>Sqlite/Postgres repositories · SystemClock"]
     domain["crates/domain<br/>example-api-domain<br/>Todo · value objects · errors · ports"]
 
     server --> http
@@ -100,12 +106,13 @@ flowchart LR
 |---|---|---|---|
 | `crates/domain` | `example-api-domain` | — | `Todo` aggregate, value objects, `DomainError`, ports (`TodoRepository`, `Clock`) |
 | `crates/application` | `example-api-application` | `domain` | `TodoService` use cases, inputs/results, `ApplicationError` |
-| `crates/infrastructure` | `example-api-infrastructure` | `domain` | `SqliteTodoRepository`, `SystemClock`, embedded migrations |
+| `crates/infrastructure` | `example-api-infrastructure` | `domain` | `SqliteTodoRepository` (default), `PostgresTodoRepository` (optional `postgres` feature), `SystemClock`, embedded migrations |
 | `crates/api` | `example-api-http` | `domain`, `application` | DTOs, Axum handlers, `ApiError` envelope, router, OpenAPI, Swagger UI |
-| `crates/server` | `example-api` | all four | `AppConfig`, wiring, `main`, HTTP integration tests |
+| `crates/server` | `example-api` | all four | `AppConfig`, backend selection/wiring, `main`, HTTP integration tests |
 
 The HTTP adapter never imports infrastructure, and the domain depends on no workspace
-crate. Read [docs/architecture.md](docs/architecture.md) for invariants, the request
+crate. `crates/server` selects SQLite or PostgreSQL from the `DATABASE_URL` scheme at
+startup. Read [docs/architecture.md](docs/architecture.md) for invariants, the request
 lifecycle, persistence, error mapping, design trade-offs and extension seams.
 
 ## What is in the template
@@ -116,11 +123,13 @@ crates/
                              DomainError, TodoRepository + Clock ports (no framework deps)
   application/               example-api-application: TodoService use cases and errors
   infrastructure/            example-api-infrastructure: SqliteTodoRepository (WAL for
-                             file databases), SystemClock, migrations/ (embedded)
-  api/                       example-api-http: DTOs, handlers, ApiError, router, ApiDoc,
-                             Swagger UI, request-id + trace middleware
-  server/                    example-api: AppConfig, build_state/build_app/run, main.rs,
-                             HTTP integration tests (tests/todos_api.rs)
+                             file databases), PostgresTodoRepository (optional postgres
+                             feature), SystemClock, migrations/ + migrations_postgres/
+  api/                       example-api-http: DTOs, handlers, ApiError, ETag/If-Match
+                             handling, router, ApiDoc, Swagger UI, request-id + trace
+  server/                    example-api: AppConfig, backend selection, build_state/
+                             build_app/run, main.rs, HTTP integration tests (SQLite +
+                             ignored PostgreSQL test)
 docs/
   architecture.md            authoritative architecture, decisions and trade-offs
   adding-a-resource.md       step-by-step walkthrough for adding/replacing a CRUD resource
@@ -134,9 +143,11 @@ scripts/
   smoke-test.sh              real-binary end-to-end HTTP smoke test
   fill-template.sh           one-command rename of placeholders
   cargo-generate-post.rhai   cargo-generate hook calling fill-template.sh
-migrations embedded at crates/infrastructure/migrations/20261222000001_create_todos.sql
+migrations embedded at crates/infrastructure/migrations/ (SQLite) and
+migrations_postgres/ (PostgreSQL); the version column lives in
+20261223000001_add_todo_version.sql
 cargo-generate.toml          cargo generate support
-Makefile                     check / fmt / clippy / test / doc / boundaries / smoke / audit
+Makefile                     check / fmt / clippy / test / test-postgres / doc / boundaries / smoke / audit
 Dockerfile, .dockerignore    multi-stage release image with a non-root user
 .env.example                 BIND_ADDR, DATABASE_URL, RUST_LOG
 .github/                     CI, Docs (rustdoc Pages), Release, issue templates, Dependabot
@@ -148,7 +159,7 @@ CHANGELOG.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, LICENSE (MIT)
 Requirements: Rust 1.94+ (edition 2024), `bash` + `python3` for the scripts. Optional:
 [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny) and
 [`typos`](https://github.com/crate-ci/typos) for `make audit`. No Docker, no database server
-and no `DATABASE_URL` are needed to build or test.
+and no `DATABASE_URL` are needed to build or test the default SQLite configuration.
 
 ```bash
 # Run the full local gate: fmt, clippy, tests, docs, boundaries, smoke test
@@ -161,8 +172,8 @@ cargo run --bin example-api
 In a second terminal:
 
 ```bash
-# Create
-curl -sS -X POST http://127.0.0.1:8080/api/v1/todos \
+# Create (the response carries ETag: "1" and body.version == 1)
+curl -sS -i -X POST http://127.0.0.1:8080/api/v1/todos \
   -H 'content-type: application/json' \
   -d '{"title":"Write the architecture guide","description":"Explain the dependency rule"}'
 
@@ -170,12 +181,15 @@ curl -sS -X POST http://127.0.0.1:8080/api/v1/todos \
 curl -sS 'http://127.0.0.1:8080/api/v1/todos?limit=5&offset=0'
 curl -sS 'http://127.0.0.1:8080/api/v1/todos?completed=true'
 
-# Read / update / delete (replace <id> with the id returned by create)
-curl -sS http://127.0.0.1:8080/api/v1/todos/<id>
-curl -sS -X PATCH http://127.0.0.1:8080/api/v1/todos/<id> \
+# Read / update / delete (replace <id> and the quoted version with values
+# returned by the previous request; PATCH bumps "1" to "2")
+curl -sS -i http://127.0.0.1:8080/api/v1/todos/<id>
+curl -sS -i -X PATCH http://127.0.0.1:8080/api/v1/todos/<id> \
   -H 'content-type: application/json' \
+  -H 'If-Match: "1"' \
   -d '{"completed":true}'
-curl -sS -i -X DELETE http://127.0.0.1:8080/api/v1/todos/<id>
+curl -sS -i -X DELETE http://127.0.0.1:8080/api/v1/todos/<id> \
+  -H 'If-Match: "2"'
 
 # Health probes
 curl -sS http://127.0.0.1:8080/health    # {"status":"ok"}
@@ -186,6 +200,30 @@ Interactive docs: <http://127.0.0.1:8080/swagger-ui/> · raw OpenAPI:
 <http://127.0.0.1:8080/api-docs/openapi.json>.
 
 `cp .env.example .env` to override `BIND_ADDR`, `DATABASE_URL` or `RUST_LOG`.
+
+### PostgreSQL (optional)
+
+SQLite is the default and needs no server. The optional `postgres` feature adds a second
+adapter for the same `TodoRepository` port:
+
+```bash
+# Start PostgreSQL yourself (or use the CI service container), then:
+export DATABASE_URL=postgres://postgres:postgres@localhost:5432/clean_api
+cargo run -p example-api --features postgres --bin example-api
+
+# Or build a PostgreSQL-only binary without the SQLite driver:
+cargo build -p example-api --no-default-features --features postgres --bin example-api
+
+# Repository + HTTP integration tests (they are #[ignore] until TEST_DATABASE_URL is set)
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/clean_api_test make test-postgres
+
+# Container with the PostgreSQL feature compiled in
+docker build --build-arg FEATURES=postgres -t clean-api-postgres .
+```
+
+Migrations from `crates/infrastructure/migrations_postgres/` are embedded in the binary and
+applied automatically on connect. Nothing in `domain`, `application` or `api` changes
+between backends.
 
 ## Demo
 
@@ -199,9 +237,10 @@ $ curl -sS -i -X POST http://127.0.0.1:8080/api/v1/todos \
 HTTP/1.1 201 Created
 content-type: application/json
 location: /api/v1/todos/c6d8fe2d-57da-4edb-95eb-9bc12aafdaeb
+etag: "1"
 x-request-id: f19fce67-eb9e-4bf4-a77c-64817fdb6ae0
 
-{"id":"c6d8fe2d-57da-4edb-95eb-9bc12aafdaeb","title":"Write the architecture guide","description":"Explain the dependency rule","completed":false,"created_at":"2026-12-22T14:49:54.792828Z","updated_at":"2026-12-22T14:49:54.792828Z"}
+{"id":"c6d8fe2d-57da-4edb-95eb-9bc12aafdaeb","title":"Write the architecture guide","description":"Explain the dependency rule","completed":false,"version":1,"created_at":"2026-12-22T14:49:54.792828Z","updated_at":"2026-12-22T14:49:54.792828Z"}
 
 $ curl -sS -X POST http://127.0.0.1:8080/api/v1/todos \
     -H 'content-type: application/json' -d '{"title":"  "}'
@@ -216,12 +255,21 @@ smoke test passed: health, readiness, CRUD, errors, OpenAPI and Swagger UI verif
 | Variable | Default | Description |
 |---|---|---|
 | `BIND_ADDR` | `127.0.0.1:8080` | Socket address the HTTP server binds to |
-| `DATABASE_URL` | `sqlite://data.db` | SQLx SQLite URL (`sqlite://path/to/file.db` or `sqlite::memory:`) |
+| `DATABASE_URL` | `sqlite://data.db` | SQLx URL: SQLite (`sqlite://path/to/file.db`, `sqlite::memory:`) or PostgreSQL (`postgres://...` / `postgresql://...` with `--features postgres`) |
 | `RUST_LOG` | `info` | `tracing-subscriber` filter (`EnvFilter` syntax) |
 
-The binary also loads `.env` from the working directory when present (`dotenvy`).
-Invalid values fail startup with a clear error. Each migration runs automatically on
-connect.
+Cargo features on the `example-api` binary crate:
+
+| Feature | Default | Effect |
+|---|---|---|
+| `sqlite` | ✅ | Compiles `SqliteTodoRepository` and SQLx's bundled SQLite |
+| `postgres` | — | Compiles `PostgresTodoRepository` and SQLx's PostgreSQL driver |
+
+The `DATABASE_URL` scheme selects the adapter at startup: `postgres://`/`postgresql://`
+uses PostgreSQL (and fails clearly if the binary was built without the `postgres`
+feature); any other URL uses SQLite. The binary loads `.env` from the working directory
+when present (`dotenvy`); invalid values fail startup with a clear error. Each selected
+store's migrations run automatically on connect.
 
 ## API
 
@@ -231,11 +279,11 @@ Base path `/api/v1`. Timestamps are RFC 3339 UTC strings; ids are UUIDs.
 |---|---|---|---|
 | `GET` | `/health` | `200 {"status":"ok"}` | Liveness; does not touch the database |
 | `GET` | `/ready` | `200 {"status":"ready"}` | Readiness; `503 not_ready` when the database ping fails |
-| `POST` | `/api/v1/todos` | `201` + `Location` + todo | Body `{ "title": "...", "description": "..."? }` |
-| `GET` | `/api/v1/todos` | `200` page | Query: `limit` (default 20, clamped 1–100), `offset` (default 0), `completed` (`true`/`false`) |
-| `GET` | `/api/v1/todos/{id}` | `200` todo | `400 invalid_id` for a non-UUID id |
-| `PATCH` | `/api/v1/todos/{id}` | `200` todo | Body may contain `title`, `description`, `completed`; omitted fields stay unchanged, `"description": ""` clears it |
-| `DELETE` | `/api/v1/todos/{id}` | `204` (no body) | `404 not_found` when absent |
+| `POST` | `/api/v1/todos` | `201` + `Location` + `ETag` + todo | Body `{ "title": "...", "description": "..."? }`; starts at `version: 1` |
+| `GET` | `/api/v1/todos` | `200` page | Query: `limit` (default 20, clamped 1–100), `offset` (default 0), `completed` (`true`/`false`); items include `version` |
+| `GET` | `/api/v1/todos/{id}` | `200` + `ETag` + todo | `400 invalid_id` for a non-UUID id |
+| `PATCH` | `/api/v1/todos/{id}` | `200` + new `ETag` + todo | Requires `If-Match`; body may contain `title`, `description`, `completed`; omitted fields stay unchanged, `"description": ""` clears it |
+| `DELETE` | `/api/v1/todos/{id}` | `204` (no body) | Requires `If-Match`; `404 not_found` when absent |
 | `GET` | `/api-docs/openapi.json` | `200` OpenAPI document | Generated from handlers + DTOs by utoipa |
 | `GET` | `/swagger-ui/` | `200` HTML | Swagger UI |
 
@@ -247,13 +295,29 @@ Todo shape:
   "title": "Buy milk",
   "description": "2 liters",
   "completed": false,
+  "version": 1,
   "created_at": "2026-12-22T10:00:00Z",
   "updated_at": "2026-12-22T10:00:00Z"
 }
 ```
 
 List responses are `{ "items": [...], "total": 3, "limit": 20, "offset": 0 }`. The
-OpenAPI schema marks `id` as `format: uuid` and timestamps as `format: date-time`.
+OpenAPI schema marks `id` as `format: uuid`, timestamps as `format: date-time`, and
+documents the `412`/`428` precondition responses.
+
+### Optimistic concurrency (`ETag` / `If-Match`)
+
+Every todo carries a monotonic `version` (starts at `1`, incremented on each applied
+update). Single-resource responses expose it as a strong `ETag` such as `"2"`.
+
+- `PATCH` and `DELETE` **require** `If-Match`: either the latest quoted `ETag`
+  (e.g. `If-Match: "2"`) or `*` to match any existing version.
+- Missing header → `428 precondition_required`.
+- Malformed header (anything other than one quoted integer version or `*`) → `400 invalid_if_match`.
+- Stale version → `412 precondition_failed`; the write is rejected and stored state is unchanged.
+- A successful `PATCH` increments `version`, returns the new todo and the next `ETag`.
+- `*` matches any current version but the application still writes against the version it
+  loaded, so a concurrent change between read and write also returns `412`.
 
 ### Error envelope
 
@@ -273,6 +337,9 @@ rejections:
 | `not_found` | 404 | Todo does not exist |
 | `route_not_found` | 404 | Unknown path |
 | `method_not_allowed` | 405 | Path exists, method does not |
+| `invalid_if_match` | 400 | `If-Match` is not a single quoted version from `ETag` or `*` |
+| `precondition_failed` | 412 | `If-Match` version is stale (todo was modified by another request) |
+| `precondition_required` | 428 | `PATCH`/`DELETE` sent without `If-Match` |
 | `not_ready` | 503 | Database readiness ping failed |
 | `internal_error` | 500 | Unexpected failure; details are logged, never returned |
 
@@ -286,7 +353,8 @@ at `INFO` with method, path, latency and status. See
 make check          # fmt-check + clippy + test + doc + boundaries + smoke
 make fmt            # cargo fmt --all
 make clippy         # cargo clippy --workspace --all-targets --all-features -- -D warnings
-make test           # cargo test --workspace --all-features
+make test           # cargo test --workspace --all-features (PostgreSQL tests stay ignored)
+make test-postgres  # runs the 2 ignored PostgreSQL tests (needs TEST_DATABASE_URL)
 make doc            # RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 make boundaries     # python3 scripts/check-boundaries.py
 make smoke          # bash scripts/smoke-test.sh
@@ -295,16 +363,22 @@ make audit          # cargo deny check + typos (optional tools)
 
 | Suite | Count | What it proves |
 |---|---|---|
-| Domain unit tests (`crates/domain`) | 6 | Trimming, character-count boundaries, UUID parsing, partial update semantics |
-| Application unit tests (`crates/application`) | 13 | Use cases against an in-memory fake repository + fixed clock; validation before lookup; pagination/filtering/clamping; error propagation |
-| Repository integration tests (`crates/infrastructure/tests`) | 8 | Real SQL, embedded migrations, WAL/synchronous settings and in-memory mode against temporary SQLite files |
-| Server config tests (`crates/server/src/config.rs`) | 4 | Defaults, overrides, invalid socket address, empty database URL |
-| HTTP integration tests (`crates/server/tests/todos_api.rs`) | 7 | Full stack with real SQLite via `tower::ServiceExt::oneshot`: CRUD lifecycle, `Location` header, error envelope, invalid ids/queries, oversized body, unknown routes/methods, OpenAPI + Swagger UI |
+| Domain unit tests (`crates/domain`) | 6 | Trimming, character-count boundaries, UUID parsing, partial update semantics, version increments |
+| Application unit tests (`crates/application`) | 17 | Use cases against an in-memory fake repository + fixed clock; validation before lookup; pagination/filtering/clamping; stale/wildcard versions; error propagation |
+| SQLite repository tests (`crates/infrastructure/tests/sqlite_repository.rs`) | 9 | Real SQL, embedded migrations, WAL/synchronous settings, in-memory mode and version-guarded updates/deletes |
+| PostgreSQL repository test (`crates/infrastructure/tests/postgres_repository.rs`) | 1 (ignored) | Real PostgreSQL CRUD, listing, version conflicts and corrupt-row re-validation; runs when `TEST_DATABASE_URL` is set |
+| Server config/backend tests (`crates/server/src`) | 5 | Defaults, overrides, invalid socket address, empty database URL, `DATABASE_URL` scheme detection |
+| HTTP integration tests (`crates/server/tests/todos_api.rs`) | 8 | Full stack with real SQLite via `tower::ServiceExt::oneshot`: CRUD lifecycle, `ETag`/`If-Match` `412`/`428`/`400`, `Location`, error envelope, invalid ids/queries, oversized body, unknown routes/methods, OpenAPI + Swagger UI |
+| PostgreSQL HTTP test (`crates/server/tests/postgres_api.rs`) | 1 (ignored) | PostgreSQL-backed router through `build_app`: readiness, ETags and preconditions |
 | Smoke test (`scripts/smoke-test.sh`) | — | The compiled binary over real TCP and a throwaway database file |
 
-**38 tests** run with plain `cargo test --workspace --all-features` (no network, Docker or
-environment variables). CI additionally runs on Rust 1.94 (MSRV), macOS and Windows,
-`cargo-deny`, `typos`, a Docker image build, the rename script flow and `cargo-generate`.
+**45 tests** run with plain `cargo test --workspace --all-features` (no network, Docker or
+environment variables). Two PostgreSQL integration tests are marked `#[ignore]` because
+they need a disposable server; CI runs them in a dedicated `postgres` job against
+PostgreSQL 17 and you can run them locally with `make test-postgres` after exporting
+`TEST_DATABASE_URL`. CI additionally runs on Rust 1.94 (MSRV), macOS and Windows,
+`cargo-deny`, `typos`, SQLite and PostgreSQL Docker image builds, the rename script flow
+and `cargo-generate`.
 
 ## Built for coding agents
 
@@ -364,8 +438,9 @@ project).
 
 ## Extending the template
 
-- **PostgreSQL or another store:** implement `example_api_domain::TodoRepository` in a new
-  `crates/infrastructure` module and choose it in `server::build_state`. Nothing in
+- **Another store (MySQL, in-memory, ...):** SQLite and PostgreSQL already implement
+  `example_api_domain::TodoRepository`; add a new adapter module to `crates/infrastructure`
+  (feature-gated like `postgres`) and a branch in `server::build_state`. Nothing in
   `domain`, `application` or `api` changes.
 - **Auth / ownership:** add an Axum middleware or extractor in `crates/api` that turns a
   bearer token or session into a caller identity, and thread ownership through use-case
@@ -376,21 +451,25 @@ project).
   `.sqlx/` to graduate selected queries from runtime checks to `sqlx::query!` macros.
 - **JSON logs / OpenTelemetry:** configure `tracing_subscriber` in `crates/server/src/main.rs`;
   handlers already emit spans and errors via `tracing`.
-- **Optimistic concurrency / soft delete:** extend the aggregate with a version or
-  `deleted_at` field, add a migration, map conflicts in `RepositoryError` and `ApiError`.
+- **Soft delete / audit log / domain events:** extend the aggregate with `deleted_at` or
+  history fields, add migrations for both stores, and map new outcomes through
+  `RepositoryError`/`ApplicationError` and `ApiError`. Optimistic concurrency is already
+  wired through `version`, `ETag` and `If-Match`.
 
 More detail and rationale: [docs/architecture.md](docs/architecture.md#extension-seams).
 
 ## Verification status
 
-Verified locally on macOS (aarch64) with Rust 1.100.1 and Rust 1.94.0 (MSRV) on 2026-12-22:
+Verified locally on macOS (aarch64) with Rust 1.100.1 and Rust 1.94.0 (MSRV) on 2026-12-23:
 
 | Check | Command | Result |
 |---|---|---|
 | Formatting | `cargo fmt --all -- --check` | clean |
 | Lints | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | clean |
-| Tests (stable 1.100.1) | `cargo test --workspace --all-features` | 38 passed, 0 failed |
-| Tests (MSRV 1.94.0) | `cargo +1.94.0 test --workspace --all-features` | 38 passed, 0 failed |
+| Tests (stable 1.100.1) | `cargo test --workspace --all-features` | 45 passed, 0 failed, 2 ignored (PostgreSQL) |
+| PostgreSQL integration tests | `TEST_DATABASE_URL=... make test-postgres` (PostgreSQL 14.25) | 2 passed |
+| Tests (MSRV 1.94.0) | `cargo +1.94.0 test --workspace --all-features` | 45 passed, 0 failed, 2 ignored |
+| PostgreSQL-only build | `cargo check -p example-api --no-default-features --features postgres` | clean |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` | clean (0 warnings) |
 | Architecture boundaries | `python3 scripts/check-boundaries.py` | 5 crates pass |
 | Smoke test (real binary) | `bash scripts/smoke-test.sh` | passed |
@@ -399,10 +478,11 @@ Verified locally on macOS (aarch64) with Rust 1.100.1 and Rust 1.94.0 (MSRV) on 
 | Supply chain | `cargo deny check` | advisories, bans, licenses, sources ok |
 | Spelling | `typos` | passed |
 
-Not verified locally: Docker image build/run (no Docker daemon on the machine) and the
-Windows/macOS hosted runners. The published repository's GitHub Actions CI ran all jobs
-successfully (quality, MSRV, macOS, Windows, supply-chain, spellcheck, template rename,
-cargo-generate and the Docker image build).
+Not verified locally: Docker image builds/runs (no Docker daemon on the machine) and the
+Windows/macOS hosted runners. GitHub Actions CI runs all jobs on push: quality, MSRV,
+macOS, Windows, supply-chain, spellcheck, `postgres` (PostgreSQL 17 repository + HTTP
+tests), template rename, `cargo-generate`, and Docker builds for both the default SQLite
+image and `--build-arg FEATURES=postgres`.
 
 ## Credits and sources
 

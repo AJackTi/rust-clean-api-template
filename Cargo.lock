@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "example-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -360,6 +360,7 @@ dependencies = [
  "example-api-infrastructure",
  "http-body-util",
  "serde_json",
+ "sqlx",
  "tempfile",
  "tokio",
  "tower",
@@ -369,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "example-api-application"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "example-api-domain",
@@ -380,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "example-api-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "thiserror",
@@ -390,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "example-api-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "example-api-application",
@@ -405,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "example-api-infrastructure"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "example-api-domain",
@@ -1383,6 +1384,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -1449,6 +1451,7 @@ dependencies = [
  "thiserror",
  "time",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1484,6 +1487,7 @@ dependencies = [
  "thiserror",
  "time",
  "tracing",
+ "uuid",
  "whoami",
 ]
 
@@ -1510,6 +1514,7 @@ dependencies = [
  "time",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]

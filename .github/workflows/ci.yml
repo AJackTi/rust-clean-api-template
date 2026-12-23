@@ -111,10 +111,42 @@ jobs:
           python3 scripts/check-boundaries.py
           bash scripts/smoke-test.sh
 
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: clean_api_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d clean_api_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/clean_api_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check PostgreSQL-only build
+        run: cargo check -p example-api --no-default-features --features postgres
+      - name: PostgreSQL repository integration tests
+        run: cargo test -p example-api-infrastructure --features postgres --test postgres_repository -- --ignored --nocapture
+      - name: PostgreSQL HTTP integration test
+        run: cargo test -p example-api --features postgres --test postgres_api -- --ignored --nocapture
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - name: Build container image
+      - name: Build container image (SQLite default)
         run: docker build -t rust-clean-api-template:ci .
+      - name: Build container image (PostgreSQL feature)
+        run: docker build --build-arg FEATURES=postgres -t rust-clean-api-template:ci-postgres .

@@ -24,7 +24,7 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 #[openapi(
     info(
         title = "Clean Architecture CRUD API",
-        version = "0.1.0",
+        version = env!("CARGO_PKG_VERSION"),
         description = "Example Todo CRUD API built with a clean architecture: domain, application, infrastructure and HTTP adapter crates.",
         license(name = "MIT")
     ),

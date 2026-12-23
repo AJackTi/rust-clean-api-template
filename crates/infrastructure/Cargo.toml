@@ -5,7 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Outbound adapters: SQLite repository and system clock"
+description = "Outbound adapters: SQLite/PostgreSQL repositories and system clock"
+
+[features]
+default = ["sqlite"]
+sqlite = ["sqlx/sqlite"]
+postgres = ["sqlx/postgres"]
 
 [dependencies]
 async-trait.workspace = true

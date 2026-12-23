@@ -2,7 +2,7 @@
 
 use example_api_domain::{
     DescriptionChange, ListTodosQuery, Todo, TodoChanges, TodoDescription, TodoId, TodoRepository,
-    TodoTitle,
+    TodoTitle, WriteOutcome,
 };
 use example_api_infrastructure::SqliteTodoRepository;
 use tempfile::TempDir;
@@ -68,6 +68,7 @@ async fn update_persists_changes_and_reports_missing_rows() {
     let mut created = todo("Original", 1_700_000_000);
     repository.insert(&created).await.expect("insert succeeds");
 
+    let original_version = created.version();
     created.apply_changes(
         TodoChanges {
             title: Some(title("Renamed")),
@@ -76,9 +77,13 @@ async fn update_persists_changes_and_reports_missing_rows() {
         },
         at(1_700_000_500),
     );
-    assert!(
-        repository.update(&created).await.expect("update succeeds"),
-        "updating an existing todo returns true"
+    assert_eq!(
+        repository
+            .update(&created, original_version)
+            .await
+            .expect("update succeeds"),
+        WriteOutcome::Applied,
+        "updating an existing todo with its current version applies"
     );
     let loaded = repository
         .find_by_id(created.id())
@@ -88,10 +93,15 @@ async fn update_persists_changes_and_reports_missing_rows() {
     assert_eq!(loaded, created, "update must be persisted");
 
     let mut missing = todo("Missing", 1_700_000_000);
+    let missing_version = missing.version();
     missing.apply_changes(TodoChanges::default(), at(1_700_000_600));
-    assert!(
-        !repository.update(&missing).await.expect("update succeeds"),
-        "updating an unknown todo returns false"
+    assert_eq!(
+        repository
+            .update(&missing, missing_version)
+            .await
+            .expect("update succeeds"),
+        WriteOutcome::NotFound,
+        "updating an unknown todo reports NotFound"
     );
 }
 
@@ -101,12 +111,13 @@ async fn delete_removes_row_and_reports_missing_rows() {
     let created = todo("Temporary", 1_700_000_000);
     repository.insert(&created).await.expect("insert succeeds");
 
-    assert!(
+    assert_eq!(
         repository
-            .delete(created.id())
+            .delete(created.id(), created.version())
             .await
             .expect("delete succeeds"),
-        "deleting an existing todo returns true"
+        WriteOutcome::Applied,
+        "deleting an existing todo applies"
     );
     assert!(
         repository
@@ -116,12 +127,13 @@ async fn delete_removes_row_and_reports_missing_rows() {
             .is_none(),
         "deleted todo must be gone"
     );
-    assert!(
-        !repository
-            .delete(created.id())
+    assert_eq!(
+        repository
+            .delete(created.id(), created.version())
             .await
             .expect("delete succeeds"),
-        "deleting an unknown todo returns false"
+        WriteOutcome::NotFound,
+        "deleting an unknown todo reports NotFound"
     );
 }
 
@@ -232,4 +244,80 @@ async fn in_memory_database_roundtrips_todos() {
         .expect("todo exists");
 
     assert_eq!(loaded, created, "in-memory database must round-trip todos");
+}
+
+#[tokio::test]
+async fn stale_versions_are_rejected_without_overwriting() {
+    let (repository, _dir) = repository().await;
+    let created = todo("Original", 1_700_000_000);
+    repository.insert(&created).await.expect("insert succeeds");
+    let original_version = created.version();
+
+    let mut first_writer = created.clone();
+    first_writer.apply_changes(
+        TodoChanges {
+            title: Some(title("First writer")),
+            description: DescriptionChange::Keep,
+            completed: Some(true),
+        },
+        at(1_700_000_100),
+    );
+    assert_eq!(
+        repository
+            .update(&first_writer, original_version)
+            .await
+            .expect("first update succeeds"),
+        WriteOutcome::Applied
+    );
+
+    let mut stale_writer = created.clone();
+    stale_writer.apply_changes(
+        TodoChanges {
+            title: Some(title("Stale writer")),
+            description: DescriptionChange::Keep,
+            completed: Some(false),
+        },
+        at(1_700_000_200),
+    );
+    assert_eq!(
+        repository
+            .update(&stale_writer, original_version)
+            .await
+            .expect("stale update returns an outcome"),
+        WriteOutcome::VersionConflict,
+        "a stale expected version must not overwrite the row"
+    );
+    let loaded = repository
+        .find_by_id(created.id())
+        .await
+        .expect("find succeeds")
+        .expect("todo exists");
+    assert_eq!(
+        loaded, first_writer,
+        "the first writer's state must remain stored"
+    );
+
+    assert_eq!(
+        repository
+            .delete(created.id(), original_version)
+            .await
+            .expect("stale delete returns an outcome"),
+        WriteOutcome::VersionConflict,
+        "a stale expected version must not delete the row"
+    );
+    assert!(
+        repository
+            .find_by_id(created.id())
+            .await
+            .expect("find succeeds")
+            .is_some(),
+        "the row must survive a rejected delete"
+    );
+    assert_eq!(
+        repository
+            .delete(created.id(), first_writer.version())
+            .await
+            .expect("current delete succeeds"),
+        WriteOutcome::Applied
+    );
 }

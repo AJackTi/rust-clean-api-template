@@ -39,6 +39,10 @@ pub enum ApiError {
     },
     /// The requested todo does not exist (`404 Not Found`).
     NotFound,
+    /// The request is missing a required `If-Match` precondition (`428 Precondition Required`).
+    PreconditionRequired,
+    /// The `If-Match` version no longer matches the stored todo (`412 Precondition Failed`).
+    PreconditionFailed,
     /// The requested route does not exist (`404 Not Found`).
     RouteNotFound,
     /// The HTTP method is not supported for this route (`405 Method Not Allowed`).
@@ -82,6 +86,16 @@ impl ApiError {
                 "not_found",
                 "todo not found".to_owned(),
             ),
+            Self::PreconditionRequired => (
+                StatusCode::PRECONDITION_REQUIRED,
+                "precondition_required",
+                "If-Match header is required".to_owned(),
+            ),
+            Self::PreconditionFailed => (
+                StatusCode::PRECONDITION_FAILED,
+                "precondition_failed",
+                "todo was modified by another request".to_owned(),
+            ),
             Self::RouteNotFound => (
                 StatusCode::NOT_FOUND,
                 "route_not_found",
@@ -112,6 +126,7 @@ impl From<ApplicationError> for ApiError {
                 message: validation.to_string(),
             },
             ApplicationError::NotFound => Self::NotFound,
+            ApplicationError::VersionConflict => Self::PreconditionFailed,
             other @ ApplicationError::Repository(_) => {
                 tracing::error!(error = %other, "application repository failure");
                 Self::Internal

@@ -11,10 +11,12 @@ step-by-step walkthrough of adding a resource, see
 
 - A clear, compile-time-enforced separation between business rules, use cases, persistence
   and HTTP so that each can change (or be tested) independently.
-- A complete CRUD reference slice (`Todo`) with validation, pagination, filtering, a
-  uniform error envelope, OpenAPI documentation and a real database — not a stub.
-- Zero external services: `git clone` → `cargo test` works on any machine. SQLite is
-  embedded and migrations are compiled into the binary.
+- A complete CRUD reference slice (`Todo`) with validation, pagination, filtering,
+  optimistic concurrency (`version` + `ETag`/`If-Match`), a uniform error envelope,
+  OpenAPI documentation and a real database — not a stub.
+- Zero external services by default: `git clone` → `cargo test` works on any machine.
+  SQLite is embedded and migrations are compiled into the binary; an optional `postgres`
+  feature swaps in a PostgreSQL adapter without touching inner layers.
 - Template ergonomics: one command renames the project, `cargo-generate` works, CI
   verifies formatting, lints, docs, tests, boundaries, smoke tests, dependency policy and
   the rename flow.
@@ -25,8 +27,8 @@ step-by-step walkthrough of adding a resource, see
 
 - Authentication/authorization, multi-tenancy, rate limiting, CORS, and JSON logging are
   not wired in. Their seams are described under [Extension seams](#extension-seams).
-- Only one persistence adapter (SQLite) is provided. The `TodoRepository` port is the
-  swap seam for PostgreSQL or another store.
+- SQLite (default) and PostgreSQL (optional feature) adapters are provided. Other stores
+  implement the `TodoRepository` port.
 - No microservices, message brokers, or background workers. This is one deployable API.
 
 ## Crate map and dependency rule
@@ -38,7 +40,7 @@ flowchart LR
     server["crates/server<br/>example-api<br/>composition root + binary"]
     http["crates/api<br/>example-api-http<br/>Axum · DTOs · OpenAPI · errors"]
     app["crates/application<br/>example-api-application<br/>TodoService use cases"]
-    infra["crates/infrastructure<br/>example-api-infrastructure<br/>SqliteTodoRepository · SystemClock"]
+    infra["crates/infrastructure<br/>example-api-infrastructure<br/>Sqlite/Postgres repositories · SystemClock"]
     domain["crates/domain<br/>example-api-domain<br/>Todo · value objects · errors · ports"]
 
     server --> http
@@ -54,9 +56,9 @@ flowchart LR
 |---|---|---|---|
 | `crates/domain` | `example-api-domain` | — | Entities, validated value objects, domain errors, outbound port traits |
 | `crates/application` | `example-api-application` | `example-api-domain` | Use cases orchestrating ports; application errors |
-| `crates/infrastructure` | `example-api-infrastructure` | `example-api-domain` | Adapters implementing ports (SQLite repository, system clock); migrations |
+| `crates/infrastructure` | `example-api-infrastructure` | `example-api-domain` | Adapters implementing ports (`SqliteTodoRepository`, optional `PostgresTodoRepository`, `SystemClock`); migrations |
 | `crates/api` | `example-api-http` | `example-api-domain`, `example-api-application` | Inbound HTTP adapter: DTOs, handlers, error mapping, router, OpenAPI |
-| `crates/server` | `example-api` | all four | Composition root: config, dependency wiring, binary, end-to-end tests |
+| `crates/server` | `example-api` | all four | Composition root: config, backend selection, dependency wiring, binary, end-to-end tests |
 
 `scripts/check-boundaries.py` reads `cargo metadata` and fails if any crate gains a
 workspace dependency outside its row. It is part of `make check` and CI. Because it keys
@@ -74,7 +76,9 @@ Some design notes on this shape:
   them into `api::AppState`.
 - **`server` is a library plus a binary.** `build_state` and `build_app` are public so the
   HTTP integration tests run the exact production wiring against a temporary SQLite file,
-  without opening a network port.
+  without opening a network port. `build_state` chooses the adapter from the
+  `DATABASE_URL` scheme (`postgres://`/`postgresql://` → PostgreSQL, otherwise SQLite);
+  the binary features `sqlite` (default) and `postgres` control what is compiled in.
 
 ## Layer responsibilities
 
@@ -88,9 +92,14 @@ Some design notes on this shape:
   - `TodoId`: UUID newtype parsed from strings (`FromStr`).
 - `DescriptionChange` (`Keep`, `Clear`, `Set`) models PATCH semantics for the optional
   description without ambiguous `Option<Option<T>>` booleans at call sites.
+- `Todo` also owns a monotonic `version: u64` (starting at `INITIAL_VERSION = 1`) exposed
+  through `Todo::version()`; every `apply_changes` increments it. This is the aggregate's
+  optimistic-concurrency token.
 - `DomainError` (non-exhaustive) carries lowercase, user-safe messages.
 - `TodoRepository` and `Clock` are the outbound ports; `ListTodosQuery`, `TodoPage`,
-  `RepositoryError` are their supporting types.
+  `RepositoryError` and `WriteOutcome` (`Applied | NotFound | VersionConflict`) are their
+  supporting types. `update(todo, expected_version)` and `delete(id, expected_version)`
+  are version-guarded writes.
 
 The crate depends only on `async-trait`, `time`, `thiserror` and `uuid` — no serde,
 HTTP, database or logging crates.
@@ -104,16 +113,21 @@ HTTP, database or logging crates.
 - `get(id)` — returns the aggregate or `ApplicationError::NotFound`.
 - `list(ListTodos)` — applies defaults/clamping (`limit` default 20, clamped to 1–100;
   `offset` default 0) and optional completion filter.
-- `update(id, UpdateTodo)` — validates every supplied field **before** loading the todo
-  (so invalid input fails fast without touching storage), applies changes, persists; a
-  lost race where the row disappears returns `NotFound`.
-- `delete(id)` — deletes or returns `NotFound`.
+- `update(id, UpdateTodo, expected_version: Option<u64>)` — validates every supplied
+  field **before** loading the todo (so invalid input fails fast without touching
+  storage), loads the aggregate, rejects a mismatching `expected_version` with
+  `VersionConflict`, applies changes (incrementing `version`) and persists with the loaded
+  version as the guard. A racing writer yields `VersionConflict`; a vanished row yields
+  `NotFound`. `None` is the `If-Match: *` case: any current version is accepted, but the
+  write still uses the loaded version as its guard.
+- `delete(id, expected_version: Option<u64>)` — same precondition semantics; deletes only
+  the version that was checked.
 - `check_readiness()` — delegates to `TodoRepository::ping()`.
 
 Inputs and outputs are plain Rust structs; the HTTP DTOs live in `crates/api` and map
-into these structs. `ApplicationError` wraps `DomainError`, `NotFound`, and
-`RepositoryError`. Unit tests drive the service against an in-memory fake repository and
-a deterministic clock.
+into these structs. `ApplicationError` wraps `DomainError`, `NotFound`, `VersionConflict`
+(application-level optimistic-concurrency failure), and `RepositoryError`. Unit tests
+drive the service against an in-memory fake repository and a deterministic clock.
 
 ### `infrastructure` — outbound adapters
 
@@ -127,19 +141,33 @@ a deterministic clock.
   bound parameters (sqlx 0.9 rejects dynamically built SQL strings). Rows map
   back through domain constructors (`row_to_todo`), so corrupt rows surface as
   `RepositoryError::Unexpected` instead of invalid domain values.
+- `PostgresTodoRepository` (`#[cfg(feature = "postgres")]`) implements the same port
+  against PostgreSQL. `connect` opens a 5-connection pool and applies embedded migrations
+  from `crates/infrastructure/migrations_postgres/` (UUID primary key, `TIMESTAMPTZ`,
+  `BIGINT version`). Queries use `$1`-style bound parameters and static SQL; updates and
+  deletes include `AND version = $n` and report `WriteOutcome` accordingly. The module is
+  compiled only with the `postgres` feature; `sqlite` and `postgres` are independent
+  Cargo features on this crate.
 - `SystemClock` implements `Clock` with `OffsetDateTime::now_utc()`.
-- Integration tests in `crates/infrastructure/tests/sqlite_repository.rs` run against a
-  real temporary SQLite file with the real migrations.
+- Integration tests: `crates/infrastructure/tests/sqlite_repository.rs` runs against a
+  temporary SQLite file; `crates/infrastructure/tests/postgres_repository.rs` is
+  `#[ignore]` until `TEST_DATABASE_URL` is provided and then exercises the PostgreSQL
+  adapter against a real server.
 
 ### `api` (`example-api-http`) — inbound HTTP adapter
 
 - `dto.rs`: request/response types with `serde` and `utoipa::ToSchema`. Transport field
-  names are `snake_case`; timestamps are RFC 3339 UTC strings (`created_at`, `updated_at`).
-  The OpenAPI schema marks `id` as `format: uuid` and timestamps as `format: date-time`.
+  names are `snake_case`; timestamps are RFC 3339 UTC strings (`created_at`, `updated_at`);
+  `TodoResponse` includes `version: u64`. The OpenAPI schema marks `id` as
+  `format: uuid`, timestamps as `format: date-time`, and documents the precondition
+  responses.
 - `handlers.rs`: thin Axum handlers. JSON/query rejections are caught as
   `Result<Json<T>, JsonRejection>` / `Result<Query<T>, QueryRejection>` and converted to
   the uniform error envelope. Path ids are parsed explicitly so an invalid UUID yields a
-  `400` with code `invalid_id`.
+  `400` with code `invalid_id`. Single-resource responses carry a strong `ETag` of the
+  form `"<version>"`; `update_todo`/`delete_todo` parse `If-Match` themselves (missing →
+  `428 precondition_required`, malformed → `400 invalid_if_match`, stale version →
+  `412 precondition_failed`) before calling the application service.
 - `error.rs`: `ApiError` maps each failure to a status code and
   `{ "error": { "code", "message" } }`. Unexpected repository errors are logged with
   `tracing::error!` and returned as a generic `500 internal_error`.
@@ -151,13 +179,15 @@ a deterministic clock.
 
 - `config.rs`: `AppConfig` from `BIND_ADDR` (default `127.0.0.1:8080`) and `DATABASE_URL`
   (default `sqlite://data.db`), with validation and unit tests.
-- `lib.rs`: `build_state` (opens SQLite + wires `TodoService`), `build_app` (builds the
-  router), `run` (binds a `TcpListener`, serves with graceful shutdown on `Ctrl-C` or
-  `SIGTERM`).
+- `lib.rs`: `is_postgres_url` selects the backend from the URL scheme; `build_state`
+  constructs the SQLite or PostgreSQL adapter (or fails clearly when the matching feature
+  is absent) and wires `TodoService`; `build_app` builds the router; `run` binds a
+  `TcpListener` and serves with graceful shutdown on `Ctrl-C` or `SIGTERM`.
 - `main.rs`: loads `.env` if present, initializes `tracing_subscriber` with `RUST_LOG`
   (default `info`), loads config and calls `run`.
 - `tests/todos_api.rs`: end-to-end HTTP tests using the real SQLite adapter, migrations
-  and router through `tower::ServiceExt::oneshot`.
+  and router through `tower::ServiceExt::oneshot`; `tests/postgres_api.rs` runs the same
+  wiring against PostgreSQL when `TEST_DATABASE_URL` is set (`#[ignore]` by default).
 
 ## Request lifecycle
 
@@ -171,15 +201,30 @@ Example: `POST /api/v1/todos` with `{ "title": "  Buy milk  ", "description": "2
 3. The handler calls `TodoService::create(CreateTodo { .. })`.
 4. `TodoTitle::parse` / `TodoDescription::parse` trim and validate; failures become
    `ApplicationError::Validation(DomainError)`.
-5. `Todo::new` creates the aggregate with `TodoId::new()` (UUID v4) and timestamps from
-   `Clock::now()`.
+5. `Todo::new` creates the aggregate with `TodoId::new()` (UUID v4), `version = 1`, and
+   timestamps from `Clock::now()`.
 6. `TodoRepository::insert` is called on the SQLx adapter, which binds the fields into an
    `INSERT`.
-7. The handler maps the aggregate to `TodoResponse`, sets `Location: /api/v1/todos/{id}`,
-   and returns `201 Created`.
+7. The handler maps the aggregate to `TodoResponse`, sets `Location: /api/v1/todos/{id}`
+   and `ETag: "1"`, and returns `201 Created`.
 8. Errors from any layer funnel through `ApiError` in the HTTP adapter, producing a
    status code and the stable JSON envelope. `RepositoryError` details are logged, never
    serialized to clients.
+
+Example: `PATCH /api/v1/todos/{id}` with `If-Match: "1"` and `{ "completed": true }`
+
+1. The handler parses the id and `If-Match` (missing → `428`, malformed → `400`), then the
+   JSON body.
+2. `TodoService::update` validates the supplied fields, loads the aggregate and compares
+   the expected version with `todo.version()`; a mismatch returns `VersionConflict`.
+3. `Todo::apply_changes` applies the fields, increments `version` to `2` and bumps
+   `updated_at`.
+4. `TodoRepository::update(&todo, expected_version = 1)` executes
+   `UPDATE ... SET ..., version = 2 WHERE id = ? AND version = 1`. Zero affected rows are
+   classified as `VersionConflict` when the row still exists (a racing writer) or
+   `NotFound` when it does not.
+5. The handler returns `200 OK` with the updated todo and `ETag: "2"`. A stale `If-Match`
+   never reaches the write and returns `412 precondition_failed`.
 
 ## Domain model
 
@@ -189,6 +234,7 @@ Todo
 ├── title: TodoTitle          trimmed, 1–120 chars
 ├── description: Option<TodoDescription>   trimmed, 1–1000 chars when present
 ├── completed: bool           default false
+├── version: u64              starts at 1; incremented by every apply_changes
 ├── created_at: OffsetDateTime (UTC) set once at creation
 └── updated_at: OffsetDateTime (UTC) bumped on every apply_changes
 
@@ -200,10 +246,15 @@ TodoChanges (partial update built by the application layer)
 
 PATCH semantics: omitted fields stay unchanged; `"description": ""` (or whitespace)
 clears the description; a non-blank description is validated and replaces the old value.
+Every successful PATCH increments `version` (even a no-op body), so clients must use the
+latest `ETag` for the next write.
 
 ## Persistence
 
-Migration `crates/infrastructure/migrations/20261222000001_create_todos.sql`:
+SQLite migrations live in `crates/infrastructure/migrations/`:
+`20261222000001_create_todos.sql` creates the table and
+`20261223000001_add_todo_version.sql` adds `version INTEGER NOT NULL DEFAULT 1` so
+existing rows start at version 1.
 
 ```sql
 CREATE TABLE IF NOT EXISTS todos (
@@ -216,14 +267,24 @@ CREATE TABLE IF NOT EXISTS todos (
 );
 CREATE INDEX IF NOT EXISTS idx_todos_completed ON todos (completed);
 CREATE INDEX IF NOT EXISTS idx_todos_created_at ON todos (created_at);
+ALTER TABLE todos ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
 ```
+
+PostgreSQL has its own migration directory, `crates/infrastructure/migrations_postgres/`,
+with native types (`UUID`, `BOOLEAN`, `BIGINT version`, `TIMESTAMPTZ`). The two migration
+histories are independent; each adapter applies only its own embedded migrator.
 
 - List queries order by `created_at DESC, id DESC` and return `total` from a matching
   `COUNT(*)` query (independent of `LIMIT`/`OFFSET`). `limit`/`offset` are bound
   parameters and never interpolated into SQL.
 - Migrations are embedded into the binary at compile time and applied by
-  `SqliteTodoRepository::connect`/`from_pool`; schema changes are additive migration
+  `SqliteTodoRepository::connect`/`from_pool` or
+  `PostgresTodoRepository::connect`/`from_pool`; schema changes are additive migration
   files, never edits to an applied file.
+- Version-guarded writes use `UPDATE ... WHERE id = ? AND version = ?` /
+  `DELETE FROM todos WHERE id = ? AND version = ?`. When zero rows match, the adapter
+  checks whether the row still exists to distinguish `VersionConflict` from `NotFound`.
+  This is what makes optimistic concurrency safe under concurrent writers without locks.
 - **Trade-off — runtime queries instead of `query!` macros.** Runtime queries keep the
   workspace buildable without `DATABASE_URL` or a checked-in `.sqlx` directory, which is
   valuable for templates, CI and agents. The cost is that SQL typos are caught by the
@@ -243,11 +304,11 @@ Routes (all responses JSON unless noted):
 |---|---|---|---|
 | `GET` | `/health` | `200 {"status":"ok"}` | Liveness; never touches the database |
 | `GET` | `/ready` | `200 {"status":"ready"}` | Readiness; pings the repository (`503 not_ready` on failure) |
-| `POST` | `/api/v1/todos` | `201` + `Location` + todo | Body `{title, description?}` |
-| `GET` | `/api/v1/todos` | `200` page | Query `limit` (default 20, clamped 1–100), `offset` (default 0), `completed` (bool) |
-| `GET` | `/api/v1/todos/{id}` | `200` todo | `400 invalid_id` for a non-UUID id, `404 not_found` |
-| `PATCH` | `/api/v1/todos/{id}` | `200` todo | Any of `title`, `description`, `completed`; blank description clears |
-| `DELETE` | `/api/v1/todos/{id}` | `204` (no body) | `404 not_found` if absent |
+| `POST` | `/api/v1/todos` | `201` + `Location` + `ETag` + todo | Body `{title, description?}`; starts at `version: 1` |
+| `GET` | `/api/v1/todos` | `200` page | Query `limit` (default 20, clamped 1–100), `offset` (default 0), `completed` (bool); items carry `version` |
+| `GET` | `/api/v1/todos/{id}` | `200` + `ETag` + todo | `400 invalid_id` for a non-UUID id, `404 not_found` |
+| `PATCH` | `/api/v1/todos/{id}` | `200` + new `ETag` + todo | Requires `If-Match`; any of `title`, `description`, `completed`; blank description clears |
+| `DELETE` | `/api/v1/todos/{id}` | `204` (no body) | Requires `If-Match`; `404 not_found` if absent |
 | `GET` | `/api-docs/openapi.json` | `200` OpenAPI document | Generated by utoipa from handlers and DTOs |
 | `GET` | `/swagger-ui/` | `200` HTML | Swagger UI pointing at the OpenAPI JSON |
 
@@ -259,10 +320,17 @@ Todo JSON shape:
   "title": "Buy milk",
   "description": "2 liters",
   "completed": false,
+  "version": 1,
   "created_at": "2026-12-22T10:00:00Z",
   "updated_at": "2026-12-22T10:00:00Z"
 }
 ```
+
+Optimistic concurrency: single-resource responses carry `ETag: "<version>"`. `PATCH` and
+`DELETE` require `If-Match` containing one quoted version (`"2"`) or `*`. Missing →
+`428 precondition_required`, malformed → `400 invalid_if_match`, stale →
+`412 precondition_failed`. `*` matches any existing version but the write is still
+guarded by the version loaded in the use case, so a concurrent writer also yields `412`.
 
 List response:
 
@@ -285,9 +353,12 @@ methods — uses the same body:
 | `invalid_query` | 400 | Query string cannot be deserialized (e.g. `limit=abc` or `completed=maybe`) |
 | `invalid_id` | 400 | Path `{id}` is not a valid UUID |
 | `validation_error` | 400 | A domain invariant was violated (blank/too-long title or description) |
+| `invalid_if_match` | 400 | `If-Match` is not a single quoted version from `ETag` or `*` |
 | `not_found` | 404 | Todo id does not exist |
 | `route_not_found` | 404 | No route matches the path |
 | `method_not_allowed` | 405 | Path exists but not for this HTTP method |
+| `precondition_failed` | 412 | `If-Match` version is stale (todo was modified by another request) |
+| `precondition_required` | 428 | `PATCH`/`DELETE` sent without `If-Match` |
 | `not_ready` | 503 | Readiness ping failed |
 | `internal_error` | 500 | Unexpected failure; details are only logged |
 
@@ -300,8 +371,13 @@ file plus tests.
 | Variable | Default | Meaning |
 |---|---|---|
 | `BIND_ADDR` | `127.0.0.1:8080` | Socket address the server binds to |
-| `DATABASE_URL` | `sqlite://data.db` | SQLx SQLite URL (file path or `sqlite::memory:`) |
+| `DATABASE_URL` | `sqlite://data.db` | SQLx URL: SQLite (`sqlite://path`, `sqlite::memory:`) or PostgreSQL (`postgres://...`) when built with `--features postgres` |
 | `RUST_LOG` | `info` | `tracing-subscriber` `EnvFilter` directive |
+
+Cargo features on `example-api`: `sqlite` (default) compiles the SQLite adapter and
+bundled driver; `postgres` (off by default) compiles the PostgreSQL adapter and driver.
+The URL scheme chooses the adapter at startup; a PostgreSQL URL in a build without the
+`postgres` feature fails startup with a clear message.
 
 `.env` is loaded from the current directory when present (`dotenvy`). Each response
 carries `x-request-id` (generated if absent); HTTP requests are traced at `INFO`.
@@ -311,26 +387,38 @@ Database errors are logged at `ERROR` without exposing details in responses.
 
 | Suite | Location | Proves |
 |---|---|---|
-| Domain unit tests (6) | `crates/domain/src/todo.rs` | Value-object trimming/length limits (characters not bytes), errors, partial update semantics |
-| Application unit tests (13) | `crates/application/src/todo.rs` | Use cases against an in-memory fake repository and deterministic clock: validation before lookup, pagination/clamping/filtering, error propagation |
-| Repository integration tests (8) | `crates/infrastructure/tests/sqlite_repository.rs` | Real SQL, embedded migrations, WAL/synchronous settings and in-memory mode on temporary SQLite databases |
-| Server config tests (4) | `crates/server/src/config.rs` | Defaults, overrides, invalid socket address, empty database URL |
-| HTTP integration tests (7) | `crates/server/tests/todos_api.rs` | Full stack through `tower::ServiceExt::oneshot`: CRUD lifecycle, `Location` header, validation, malformed JSON, oversized body, bad ids, pagination, unknown route/method, OpenAPI formats and Swagger UI |
-| Smoke test | `scripts/smoke-test.sh` | The compiled binary over real TCP: startup, health, CRUD, error envelope, OpenAPI, Swagger UI |
+| Domain unit tests (6) | `crates/domain/src/todo.rs` | Value-object trimming/length limits (characters not bytes), errors, partial update semantics, version increments |
+| Application unit tests (17) | `crates/application/src/todo.rs` | Use cases against an in-memory fake repository and deterministic clock: validation before lookup, pagination/clamping/filtering, stale/wildcard version handling, repository conflict mapping, error propagation |
+| SQLite repository tests (9) | `crates/infrastructure/tests/sqlite_repository.rs` | Real SQL, embedded migrations, WAL/synchronous settings, in-memory mode and version-guarded updates/deletes |
+| PostgreSQL repository test (1, ignored) | `crates/infrastructure/tests/postgres_repository.rs` | Real PostgreSQL CRUD, listing, version conflicts and corrupt-row re-validation; needs `TEST_DATABASE_URL` |
+| Server config/backend tests (5) | `crates/server/src/config.rs`, `crates/server/src/lib.rs` | Defaults, overrides, invalid socket address, empty database URL and URL-scheme backend detection |
+| HTTP integration tests (8) | `crates/server/tests/todos_api.rs` | Full stack through `tower::ServiceExt::oneshot`: CRUD lifecycle, `ETag`/`If-Match` (`400`/`412`/`428`), `Location` header, validation, malformed JSON, oversized body, bad ids, pagination, unknown route/method, OpenAPI formats and Swagger UI |
+| PostgreSQL HTTP test (1, ignored) | `crates/server/tests/postgres_api.rs` | PostgreSQL-backed router through `build_app`: readiness, ETags and preconditions |
+| Smoke test | `scripts/smoke-test.sh` | The compiled binary over real TCP: startup, health, CRUD with `If-Match`, error envelopes, OpenAPI, Swagger UI |
 | Boundary check | `scripts/check-boundaries.py` | Dependency rule from the actual `cargo metadata` |
 
-`make check` runs formatting, clippy with `-D warnings`, all tests, rustdoc with
-`-D warnings`, the boundary check and the smoke test.
+`make check` runs formatting, clippy with `-D warnings`, the 45 non-ignored tests, rustdoc
+with `-D warnings`, the boundary check and the smoke test. The two PostgreSQL integration
+tests are `#[ignore]` because they need a server; `make test-postgres` runs them with
+`TEST_DATABASE_URL`, and CI does so against a PostgreSQL 17 service container.
 
 ## Trade-offs and decisions
 
 - **Five crates, one resource.** Extra crates add boilerplate, but they turn architecture
   rules into compiler and CI checks and keep each layer's dependencies honest. Copy the
   `Todo` slice as the pattern for the next resource.
-- **SQLite by default.** No Docker or database server is required to run, test or smoke
-  the API; SQLx's pool and SQL live only in `crates/infrastructure`. A PostgreSQL adapter
-  implements the same `domain::TodoRepository` trait and replaces one line in
-  `server::build_state`.
+- **SQLite by default, PostgreSQL optional.** No Docker or database server is required to
+  run, test or smoke the default configuration; SQLx's pools and SQL live only in
+  `crates/infrastructure`. The `postgres` feature adds a second adapter for the same
+  `domain::TodoRepository` port (independent migration directory, `UUID`/`TIMESTAMPTZ`
+  schema). The trade-off is a few extra feature flags and a second SQL dialect to keep
+  tested; CI runs both backends.
+- **Versioned writes require `If-Match`.** `PATCH`/`DELETE` return `428` when the header
+  is absent and `412` when stale, which prevents lost updates at the cost of one extra
+  round-trip for clients that do not already hold an `ETag`. `If-Match: *` is supported
+  for callers that deliberately want to match any existing version. Every successful
+  update advances `version`, even when the body changes nothing, so a no-op PATCH still
+  requires the next `ETag`.
 - **Clamping over rejecting for list limits.** `limit` is clamped to `1..=100` (so
   `limit=0` returns one item and `limit=1000` returns 100) and the effective values are
   returned in the response. This keeps list endpoints forgiving; document or change it in
@@ -345,9 +433,10 @@ Database errors are logged at `ERROR` without exposing details in responses.
 
 ## Extension seams
 
-- **PostgreSQL / another store:** add `crates/infrastructure/src/postgres.rs` implementing
-  `example_api_domain::TodoRepository`, add a migration under a new directory, and choose
-  the adapter in `server::build_state`. `api`, `application` and `domain` do not change.
+- **Another store (MySQL, etc.):** add an adapter module in `crates/infrastructure`
+  implementing `example_api_domain::TodoRepository` (follow `postgres.rs` for feature
+  gating and version-guarded writes), add its migration directory, and add a branch in
+  `server::build_state`. `api`, `application` and `domain` do not change.
 - **Authentication / authorization:** implement an Axum middleware or extractor in
   `crates/api` that validates tokens and injects a caller identity into requests; thread
   ownership into use-case inputs. `axum-extra` or `tower-http` layers fit here. Keep the
@@ -357,9 +446,10 @@ Database errors are logged at `ERROR` without exposing details in responses.
 - **Structured JSON logs / OpenTelemetry:** configure `tracing_subscriber` in
   `server/src/main.rs` (for example `.json()`) and add an OpenTelemetry layer; handlers
   already emit spans and errors through `tracing`.
-- **Optimistic concurrency / soft delete:** extend the `Todo` aggregate with a version or
-  `deleted_at` field, add the column in a new migration, and map conflicts in
-  `RepositoryError`/`ApiError`.
+- **Soft delete / audit history:** extend the `Todo` aggregate with `deleted_at` or
+  history fields, add the columns in migrations for both stores, and map new outcomes
+  through `RepositoryError`/`ApplicationError`/`ApiError`. Optimistic concurrency is
+  already implemented via `version`, `ETag` and `If-Match`.
 - **Field-level validation errors:** change `ApplicationError::Validation` to carry a list
   of field violations and extend the `error` object in `crates/api/src/error.rs`.
 
@@ -368,6 +458,10 @@ Database errors are logged at `ERROR` without exposing details in responses.
 - Edition 2024, MSRV 1.94, resolver 3; shared dependency versions in
   `[workspace.dependencies]`, shared lints in `[workspace.lints]`, every crate opts in with
   `[lints] workspace = true`.
+- SQLx is declared with only its runtime-independent base features in the workspace;
+  `crates/infrastructure` enables the `sqlite` and/or `postgres` drivers through its own
+  `sqlite` (default) and `postgres` features, forwarded by `example-api`. This keeps
+  `--no-default-features --features postgres` builds free of SQLite.
 - Clippy `all` + `pedantic` plus the custom policy in `Cargo.toml` and `clippy.toml`
   (`unwrap_used`, `panic_in_result_fn`, `missing_errors_doc`, `missing_panics_doc`,
   `missing_assert_message`, `allow_attributes_without_reason`, `as_conversions`,

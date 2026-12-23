@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 description = "Composition root: configuration, dependency wiring and HTTP server binary"
 
+[features]
+default = ["sqlite"]
+sqlite = ["example-api-infrastructure/sqlite"]
+postgres = ["example-api-infrastructure/postgres"]
+
 [dependencies]
 anyhow.workspace = true
 example-api-http.workspace = true
@@ -21,6 +26,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 http-body-util.workspace = true
 serde_json.workspace = true
+sqlx.workspace = true
 tempfile.workspace = true
 tower.workspace = true
 

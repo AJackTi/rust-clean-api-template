@@ -4,7 +4,9 @@ FROM rust:1.94-slim-bookworm AS builder
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked --bin example-api
+# Optional Cargo features, for example: docker build --build-arg FEATURES=postgres .
+ARG FEATURES=""
+RUN cargo build --release --locked -p example-api --bin example-api ${FEATURES:+--features "$FEATURES"}
 
 FROM debian:bookworm-slim AS runtime
 RUN useradd --system --uid 10001 --create-home --home-dir /app app \

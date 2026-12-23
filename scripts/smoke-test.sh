@@ -54,9 +54,9 @@ def decode(raw, headers):
     return raw.decode("utf-8", "replace")
 
 
-def call(method, path, payload=None, raw_body=None, content_type="application/json"):
+def call(method, path, payload=None, raw_body=None, content_type="application/json", extra_headers=None):
     data = None
-    headers = {}
+    headers = dict(extra_headers or {})
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = content_type
@@ -104,7 +104,10 @@ status, headers, created = call(
 expect(status == 201, f"create status: {status} {created}")
 expect(created["title"] == "Smoke test", f"title was not trimmed: {created}")
 expect(created["completed"] is False, f"new todo must be incomplete: {created}")
+expect(created["version"] == 1, f"new todo must start at version 1: {created}")
+expect(headers.get("etag") == '"1"', f"create ETag: {headers.get('etag')}")
 todo_id = created["id"]
+etag1 = headers["etag"]
 expect(
     headers.get("location") == f"/api/v1/todos/{todo_id}",
     f"Location header: {headers.get('location')}",
@@ -120,11 +123,12 @@ expect(
     f"list: {status} {page}",
 )
 
-# Update (PATCH): change title/completed and clear the description with ""
-status, _, updated = call(
+# Update (PATCH): requires If-Match; changes title/completed and clears description
+status, headers, updated = call(
     "PATCH",
     f"/api/v1/todos/{todo_id}",
     {"title": "Smoke test updated", "completed": True, "description": ""},
+    extra_headers={"If-Match": etag1},
 )
 expect(status == 200, f"update status: {status} {updated}")
 expect(
@@ -132,9 +136,36 @@ expect(
     f"update body: {updated}",
 )
 expect(updated["description"] is None, f"blank description must clear it: {updated}")
+expect(updated["version"] == 2, f"update must bump version: {updated}")
+expect(headers.get("etag") == '"2"', f"update ETag: {headers.get('etag')}")
+etag2 = headers["etag"]
+
+# Missing and stale If-Match preconditions
+status, _, missing_if_match = call(
+    "PATCH", f"/api/v1/todos/{todo_id}", {"completed": False}
+)
+expect(
+    status == 428 and missing_if_match["error"]["code"] == "precondition_required",
+    f"missing If-Match: {status} {missing_if_match}",
+)
+status, _, stale = call(
+    "PATCH",
+    f"/api/v1/todos/{todo_id}",
+    {"completed": False},
+    extra_headers={"If-Match": etag1},
+)
+expect(
+    status == 412 and stale["error"]["code"] == "precondition_failed",
+    f"stale If-Match: {status} {stale}",
+)
 
 # Validation error envelope
-status, _, invalid = call("PATCH", f"/api/v1/todos/{todo_id}", {"title": "   "})
+status, _, invalid = call(
+    "PATCH",
+    f"/api/v1/todos/{todo_id}",
+    {"title": "   "},
+    extra_headers={"If-Match": etag2},
+)
 expect(
     status == 400 and invalid["error"]["code"] == "validation_error",
     f"validation error: {status} {invalid}",
@@ -169,15 +200,29 @@ status, _, spec = call("GET", "/api-docs/openapi.json")
 expect(status == 200 and "/api/v1/todos" in spec.get("paths", {}), f"OpenAPI document: {status}")
 todo_props = spec["components"]["schemas"]["TodoResponse"]["properties"]
 expect(todo_props["id"].get("format") == "uuid", f"OpenAPI id format: {todo_props['id']}")
+expect(todo_props["version"].get("type") == "integer", f"OpenAPI version: {todo_props['version']}")
 expect(
     todo_props["created_at"].get("format") == "date-time",
     f"OpenAPI timestamp format: {todo_props['created_at']}",
 )
+expect(
+    "412" in spec["paths"]["/api/v1/todos/{id}"]["patch"]["responses"],
+    "OpenAPI must document 412 preconditions",
+)
 status, _, _ = call("GET", "/swagger-ui/")
 expect(status == 200, f"Swagger UI: {status}")
 
-# Delete -> 204, then 404
-status, _, deleted = call("DELETE", f"/api/v1/todos/{todo_id}")
+# Delete requires the current ETag; stale version is rejected, current succeeds
+status, _, stale_delete = call(
+    "DELETE", f"/api/v1/todos/{todo_id}", extra_headers={"If-Match": etag1}
+)
+expect(
+    status == 412 and stale_delete["error"]["code"] == "precondition_failed",
+    f"stale delete: {status} {stale_delete}",
+)
+status, _, deleted = call(
+    "DELETE", f"/api/v1/todos/{todo_id}", extra_headers={"If-Match": etag2}
+)
 expect(status == 204 and deleted is None, f"delete: {status} {deleted}")
 status, _, gone = call("GET", f"/api/v1/todos/{todo_id}")
 expect(

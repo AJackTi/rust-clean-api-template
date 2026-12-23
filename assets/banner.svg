@@ -47,7 +47,7 @@
 
   <text x="64" y="264" class="mono" fill="#94a3b8" font-size="14">crates/domain · crates/application · crates/infrastructure</text>
   <text x="64" y="288" class="mono" fill="#94a3b8" font-size="14">crates/api (example-api-http) · crates/server (example-api)</text>
-  <text x="64" y="322" class="mono" fill="#64748b" font-size="12.5">AGENTS.md + docs + skills · 38 tests · boundary gate · smoke test · zero external services</text>
+  <text x="64" y="322" class="mono" fill="#64748b" font-size="12.5">AGENTS.md + docs + skills · 45 tests · boundary gate · smoke test · SQLite default · Postgres ready</text>
 
   <!-- Right: layered crate diagram -->
   <g>

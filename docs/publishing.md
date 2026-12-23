@@ -29,8 +29,8 @@ launch actions that popular Rust templates do.
 
 - Confirm every job in **Actions → CI** is green: `quality` (fmt, clippy, boundaries,
   test, docs, smoke), `msrv` (1.94), `cross-platform` (macOS, Windows), `supply-chain`
-  (cargo-deny), `spellcheck` (typos), `template-rename`, `template-cargo-generate` and
-  `docker`.
+  (cargo-deny), `spellcheck` (typos), `postgres` (PostgreSQL 17 repository + HTTP tests),
+  `template-rename`, `template-cargo-generate` and `docker` (SQLite + PostgreSQL builds).
 - **Settings → Pages → Build and deployment → GitHub Actions** so `docs.yml` publishes the
   rustdoc site on every push to `main`.
 - Make `main` a protected branch: require the CI jobs and one review before merging.
@@ -68,7 +68,9 @@ cd acme-todos && cargo test --workspace --all-features
 
 - Lead with the concrete problem: most Rust CRUD templates either stay in one crate with
   layered folders, or require Docker/Postgres/auth SaaS to boot. This one enforces the
-  clean-architecture boundary at the crate and CI level and runs with zero services.
+  clean-architecture boundary at the crate and CI level, runs with zero services by
+  default, and ships an optional PostgreSQL adapter plus optimistic concurrency
+  (`ETag`/`If-Match`).
 - Show the 30-second path: `cargo run --bin example-api`, one `curl`, one Swagger UI
   screenshot, `make check`, and `./scripts/fill-template.sh my-api`.
 - Submit a PR to curated lists: `awesome-rust`, `awesome-axum`, `awesome-rust-templates`,

@@ -16,6 +16,8 @@ use crate::error::DomainError;
 pub const MAX_TITLE_LEN: usize = 120;
 /// Maximum number of characters allowed in a todo description.
 pub const MAX_DESCRIPTION_LEN: usize = 1000;
+/// Version assigned to a newly created todo.
+pub const INITIAL_VERSION: u64 = 1;
 
 /// Strongly-typed todo identifier backed by a UUID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -189,6 +191,7 @@ pub struct Todo {
     title: TodoTitle,
     description: Option<TodoDescription>,
     completed: bool,
+    version: u64,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
 }
@@ -201,7 +204,15 @@ impl Todo {
         description: Option<TodoDescription>,
         now: OffsetDateTime,
     ) -> Self {
-        Self::reconstitute(TodoId::new(), title, description, false, now, now)
+        Self::reconstitute(
+            TodoId::new(),
+            title,
+            description,
+            false,
+            INITIAL_VERSION,
+            now,
+            now,
+        )
     }
 
     /// Rebuilds a todo from persisted state without generating a new id.
@@ -218,6 +229,7 @@ impl Todo {
         title: TodoTitle,
         description: Option<TodoDescription>,
         completed: bool,
+        version: u64,
         created_at: OffsetDateTime,
         updated_at: OffsetDateTime,
     ) -> Self {
@@ -226,12 +238,17 @@ impl Todo {
             title,
             description,
             completed,
+            version,
             created_at,
             updated_at,
         }
     }
 
-    /// Applies a partial update and bumps `updated_at`.
+    /// Applies a partial update, bumps `updated_at` and increments the version.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the version counter would overflow `u64`.
     pub fn apply_changes(&mut self, changes: TodoChanges, now: OffsetDateTime) {
         if let Some(title) = changes.title {
             self.title = title;
@@ -244,6 +261,10 @@ impl Todo {
         if let Some(completed) = changes.completed {
             self.completed = completed;
         }
+        self.version = self
+            .version
+            .checked_add(1)
+            .expect("todo version overflowed u64");
         self.updated_at = now;
     }
 
@@ -269,6 +290,12 @@ impl Todo {
     #[must_use]
     pub fn is_completed(&self) -> bool {
         self.completed
+    }
+
+    /// Returns the optimistic-concurrency version used for `ETag` / `If-Match`.
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Returns the creation timestamp.
@@ -364,6 +391,11 @@ mod tests {
             now,
         );
         assert!(!todo.is_completed(), "new todo must be incomplete");
+        assert_eq!(
+            todo.version(),
+            INITIAL_VERSION,
+            "new todos start at version 1"
+        );
         assert_eq!(todo.created_at(), now);
         assert_eq!(todo.updated_at(), now);
         assert!(todo.description().is_none());
@@ -394,6 +426,11 @@ mod tests {
             "Keep must preserve the existing description"
         );
         assert!(todo.is_completed());
+        assert_eq!(
+            todo.version(),
+            INITIAL_VERSION + 1,
+            "changes bump the version"
+        );
         assert_eq!(todo.created_at(), created);
         assert_eq!(todo.updated_at(), updated);
 
@@ -407,6 +444,11 @@ mod tests {
         );
         assert_eq!(todo.title().as_str(), "Renamed", "title stays unchanged");
         assert!(todo.is_completed(), "completion stays unchanged");
+        assert_eq!(
+            todo.version(),
+            INITIAL_VERSION + 2,
+            "every update bumps the version"
+        );
         assert!(
             todo.description().is_none(),
             "Clear removes the description"

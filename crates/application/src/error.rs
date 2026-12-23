@@ -13,6 +13,9 @@ pub enum ApplicationError {
     /// The requested todo does not exist.
     #[error("todo not found")]
     NotFound,
+    /// The todo was modified by another request (optimistic concurrency failure).
+    #[error("todo was modified by another request")]
+    VersionConflict,
     /// The persistence port failed.
     #[error(transparent)]
     Repository(#[from] RepositoryError),

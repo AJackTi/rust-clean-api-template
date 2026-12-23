@@ -28,6 +28,18 @@ pub struct TodoPage {
     pub total: u64,
 }
 
+/// Outcome of a version-guarded repository write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WriteOutcome {
+    /// The write applied to the expected version.
+    Applied,
+    /// No row exists for the identifier.
+    NotFound,
+    /// The stored row exists but its version differs from the expected one.
+    VersionConflict,
+}
+
 /// Errors returned by a [`TodoRepository`] adapter.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -66,23 +78,31 @@ pub trait TodoRepository: Send + Sync {
     /// Returns [`RepositoryError`] when the datastore query fails.
     async fn list(&self, query: ListTodosQuery) -> Result<TodoPage, RepositoryError>;
 
-    /// Replaces an existing todo.
+    /// Replaces an existing todo when its stored version equals `expected_version`.
     ///
-    /// Returns `Ok(false)` when no todo with that id exists.
+    /// On success the persisted row holds the fields and `version` of `todo`.
+    /// The write is rejected with [`WriteOutcome::VersionConflict`] when the
+    /// row exists but another writer already changed its version.
     ///
     /// # Errors
     ///
     /// Returns [`RepositoryError`] when the datastore write fails.
-    async fn update(&self, todo: &Todo) -> Result<bool, RepositoryError>;
+    async fn update(
+        &self,
+        todo: &Todo,
+        expected_version: u64,
+    ) -> Result<WriteOutcome, RepositoryError>;
 
-    /// Deletes a todo by id.
-    ///
-    /// Returns `Ok(false)` when no todo with that id exists.
+    /// Deletes a todo when its stored version equals `expected_version`.
     ///
     /// # Errors
     ///
     /// Returns [`RepositoryError`] when the datastore write fails.
-    async fn delete(&self, id: TodoId) -> Result<bool, RepositoryError>;
+    async fn delete(
+        &self,
+        id: TodoId,
+        expected_version: u64,
+    ) -> Result<WriteOutcome, RepositoryError>;
 
     /// Checks that the datastore is reachable (used by readiness probes).
     ///

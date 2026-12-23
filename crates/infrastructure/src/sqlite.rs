@@ -9,7 +9,7 @@ use std::str::FromStr;
 use async_trait::async_trait;
 use example_api_domain::{
     ListTodosQuery, RepositoryError, Todo, TodoDescription, TodoId, TodoPage, TodoRepository,
-    TodoTitle,
+    TodoTitle, WriteOutcome,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{FromRow, SqlitePool};
@@ -28,6 +28,7 @@ struct TodoRow {
     title: String,
     description: Option<String>,
     completed: bool,
+    version: i64,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
 }
@@ -84,6 +85,19 @@ impl SqliteTodoRepository {
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
+
+    async fn miss_outcome(&self, id: TodoId) -> Result<WriteOutcome, RepositoryError> {
+        let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|error| to_repository_error(&error))?;
+        Ok(if exists > 0 {
+            WriteOutcome::VersionConflict
+        } else {
+            WriteOutcome::NotFound
+        })
+    }
 }
 
 fn to_repository_error(error: &dyn std::fmt::Display) -> RepositoryError {
@@ -103,11 +117,15 @@ fn row_to_todo(row: &TodoRow) -> Result<Todo, RepositoryError> {
         .map_err(|error| {
             RepositoryError::Unexpected(format!("invalid stored description: {error}"))
         })?;
+    let version = u64::try_from(row.version).map_err(|error| {
+        RepositoryError::Unexpected(format!("invalid stored todo version: {error}"))
+    })?;
     Ok(Todo::reconstitute(
         TodoId::from_uuid(uuid),
         title,
         description,
         row.completed,
+        version,
         row.created_at,
         row.updated_at,
     ))
@@ -116,14 +134,18 @@ fn row_to_todo(row: &TodoRow) -> Result<Todo, RepositoryError> {
 #[async_trait]
 impl TodoRepository for SqliteTodoRepository {
     async fn insert(&self, todo: &Todo) -> Result<(), RepositoryError> {
+        let version = i64::try_from(todo.version()).map_err(|error| {
+            RepositoryError::Unexpected(format!("todo version out of range: {error}"))
+        })?;
         sqlx::query(
-            "INSERT INTO todos (id, title, description, completed, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO todos (id, title, description, completed, version, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(todo.id().to_string())
         .bind(todo.title().as_str())
         .bind(todo.description().map(TodoDescription::as_str))
         .bind(todo.is_completed())
+        .bind(version)
         .bind(todo.created_at())
         .bind(todo.updated_at())
         .execute(&self.pool)
@@ -134,7 +156,7 @@ impl TodoRepository for SqliteTodoRepository {
 
     async fn find_by_id(&self, id: TodoId) -> Result<Option<Todo>, RepositoryError> {
         let row = sqlx::query_as::<_, TodoRow>(
-            "SELECT id, title, description, completed, created_at, updated_at \
+            "SELECT id, title, description, completed, version, created_at, updated_at \
              FROM todos WHERE id = ?",
         )
         .bind(id.to_string())
@@ -150,7 +172,7 @@ impl TodoRepository for SqliteTodoRepository {
 
         let (rows, total) = if let Some(completed) = query.completed {
             let rows = sqlx::query_as::<_, TodoRow>(
-                "SELECT id, title, description, completed, created_at, updated_at \
+                "SELECT id, title, description, completed, version, created_at, updated_at \
                  FROM todos WHERE completed = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             )
             .bind(completed)
@@ -167,7 +189,7 @@ impl TodoRepository for SqliteTodoRepository {
             (rows, total)
         } else {
             let rows = sqlx::query_as::<_, TodoRow>(
-                "SELECT id, title, description, completed, created_at, updated_at \
+                "SELECT id, title, description, completed, version, created_at, updated_at \
                  FROM todos ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             )
             .bind(limit)
@@ -190,28 +212,57 @@ impl TodoRepository for SqliteTodoRepository {
         Ok(TodoPage { items, total })
     }
 
-    async fn update(&self, todo: &Todo) -> Result<bool, RepositoryError> {
+    async fn update(
+        &self,
+        todo: &Todo,
+        expected_version: u64,
+    ) -> Result<WriteOutcome, RepositoryError> {
+        let version = i64::try_from(todo.version()).map_err(|error| {
+            RepositoryError::Unexpected(format!("todo version out of range: {error}"))
+        })?;
+        let expected = i64::try_from(expected_version).map_err(|error| {
+            RepositoryError::Unexpected(format!("expected version out of range: {error}"))
+        })?;
         let result = sqlx::query(
-            "UPDATE todos SET title = ?, description = ?, completed = ?, updated_at = ? WHERE id = ?",
+            "UPDATE todos SET title = ?, description = ?, completed = ?, version = ?, updated_at = ? \
+             WHERE id = ? AND version = ?",
         )
         .bind(todo.title().as_str())
         .bind(todo.description().map(TodoDescription::as_str))
         .bind(todo.is_completed())
+        .bind(version)
         .bind(todo.updated_at())
         .bind(todo.id().to_string())
+        .bind(expected)
         .execute(&self.pool)
         .await
         .map_err(|error| to_repository_error(&error))?;
-        Ok(result.rows_affected() > 0)
+        if result.rows_affected() > 0 {
+            Ok(WriteOutcome::Applied)
+        } else {
+            self.miss_outcome(todo.id()).await
+        }
     }
 
-    async fn delete(&self, id: TodoId) -> Result<bool, RepositoryError> {
-        let result = sqlx::query("DELETE FROM todos WHERE id = ?")
+    async fn delete(
+        &self,
+        id: TodoId,
+        expected_version: u64,
+    ) -> Result<WriteOutcome, RepositoryError> {
+        let expected = i64::try_from(expected_version).map_err(|error| {
+            RepositoryError::Unexpected(format!("expected version out of range: {error}"))
+        })?;
+        let result = sqlx::query("DELETE FROM todos WHERE id = ? AND version = ?")
             .bind(id.to_string())
+            .bind(expected)
             .execute(&self.pool)
             .await
             .map_err(|error| to_repository_error(&error))?;
-        Ok(result.rows_affected() > 0)
+        if result.rows_affected() > 0 {
+            Ok(WriteOutcome::Applied)
+        } else {
+            self.miss_outcome(id).await
+        }
     }
 
     async fn ping(&self) -> Result<(), RepositoryError> {

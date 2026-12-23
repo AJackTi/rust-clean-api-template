@@ -11,14 +11,16 @@ are needed for `make boundaries` and `make smoke`. Optional tools used by `make 
 [`typos`](https://github.com/crate-ci/typos).
 
 ```bash
-cargo test --workspace --all-features   # domain, application, repository and HTTP tests
+cargo test --workspace --all-features   # 45 tests; 2 PostgreSQL tests stay ignored
 make check                              # fmt, clippy, test, doc, boundaries, smoke
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/clean_api_test \
+  make test-postgres                    # PostgreSQL repository + HTTP integration tests
 make audit                              # cargo deny check + typos (optional tools)
 ```
 
 Run `make check` before opening a pull request; CI runs the same commands plus MSRV
-(1.94), macOS/Windows, the template rename flow, `cargo-generate`, Docker and
-supply-chain checks.
+(1.94), macOS/Windows, a PostgreSQL 17 service job, the template rename flow,
+`cargo-generate`, SQLite/PostgreSQL Docker builds and supply-chain checks.
 
 ## Changing the template
 
@@ -32,8 +34,11 @@ supply-chain checks.
 - **Placeholders:** keep `example-api`, `example_api` and `rust-clean-api-template` as the
   only project-specific names so `scripts/fill-template.sh` and `cargo-generate` keep
   working. CI runs both flows.
-- **Migrations:** add a new timestamped file in `crates/infrastructure/migrations/`; never
-  edit an applied migration.
+- **Migrations:** add a new timestamped file in `crates/infrastructure/migrations/`
+  (SQLite) and, for features that should work on both stores, in
+  `crates/infrastructure/migrations_postgres/`; never edit an applied migration.
+- **API compatibility:** `PATCH`/`DELETE` require `If-Match`; update `ETag`/`version` in
+  DTOs, OpenAPI, tests and the smoke script together.
 - **Documentation:** keep `README.md`, `docs/architecture.md`, `CHANGELOG.md` and the test
   counts in sync with the code.
 - Never commit build output (`target/`), local databases (`*.db`), or `.env`.

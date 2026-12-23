@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use example_api_domain::{
-    Clock, DescriptionChange, DomainError, ListTodosQuery, Todo, TodoChanges, TodoDescription,
-    TodoId, TodoRepository, TodoTitle,
+    Clock, DescriptionChange, DomainError, ListTodosQuery, RepositoryError, Todo, TodoChanges,
+    TodoDescription, TodoId, TodoRepository, TodoTitle, WriteOutcome,
 };
 
 use crate::error::ApplicationError;
@@ -150,37 +150,73 @@ impl TodoService {
     /// All supplied fields are validated before the todo is loaded, so an
     /// invalid payload fails fast without touching the repository.
     ///
+    /// `expected_version` is the version the client based the update on
+    /// (`If-Match`). `None` accepts any current version (`If-Match: *`) but still
+    /// writes against the loaded version, so a concurrent change surfaces as
+    /// [`ApplicationError::VersionConflict`].
+    ///
     /// # Errors
     ///
     /// Returns [`ApplicationError::Validation`] for invalid input,
-    /// [`ApplicationError::NotFound`] when the todo does not exist, or
-    /// [`ApplicationError::Repository`] when persistence fails.
-    pub async fn update(&self, id: TodoId, input: UpdateTodo) -> Result<Todo, ApplicationError> {
+    /// [`ApplicationError::NotFound`] when the todo does not exist,
+    /// [`ApplicationError::VersionConflict`] when the version no longer matches,
+    /// or [`ApplicationError::Repository`] when persistence fails.
+    pub async fn update(
+        &self,
+        id: TodoId,
+        input: UpdateTodo,
+        expected_version: Option<u64>,
+    ) -> Result<Todo, ApplicationError> {
         let changes = Self::validate_changes(&input)?;
         let mut todo = self
             .repository
             .find_by_id(id)
             .await?
             .ok_or(ApplicationError::NotFound)?;
+        if expected_version.is_some_and(|expected| expected != todo.version()) {
+            return Err(ApplicationError::VersionConflict);
+        }
+        let base_version = todo.version();
         todo.apply_changes(changes, self.clock.now());
-        if self.repository.update(&todo).await? {
-            Ok(todo)
-        } else {
-            Err(ApplicationError::NotFound)
+        match self.repository.update(&todo, base_version).await? {
+            WriteOutcome::Applied => Ok(todo),
+            WriteOutcome::NotFound => Err(ApplicationError::NotFound),
+            WriteOutcome::VersionConflict => Err(ApplicationError::VersionConflict),
+            other => Err(ApplicationError::Repository(RepositoryError::Unexpected(
+                format!("unsupported write outcome: {other:?}"),
+            ))),
         }
     }
 
     /// Deletes a todo by id.
     ///
+    /// `expected_version` has the same semantics as in [`Self::update`].
+    ///
     /// # Errors
     ///
-    /// Returns [`ApplicationError::NotFound`] when the todo does not exist, or
-    /// [`ApplicationError::Repository`] when persistence fails.
-    pub async fn delete(&self, id: TodoId) -> Result<(), ApplicationError> {
-        if self.repository.delete(id).await? {
-            Ok(())
-        } else {
-            Err(ApplicationError::NotFound)
+    /// Returns [`ApplicationError::NotFound`] when the todo does not exist,
+    /// [`ApplicationError::VersionConflict`] when the version no longer matches,
+    /// or [`ApplicationError::Repository`] when persistence fails.
+    pub async fn delete(
+        &self,
+        id: TodoId,
+        expected_version: Option<u64>,
+    ) -> Result<(), ApplicationError> {
+        let todo = self
+            .repository
+            .find_by_id(id)
+            .await?
+            .ok_or(ApplicationError::NotFound)?;
+        if expected_version.is_some_and(|expected| expected != todo.version()) {
+            return Err(ApplicationError::VersionConflict);
+        }
+        match self.repository.delete(id, todo.version()).await? {
+            WriteOutcome::Applied => Ok(()),
+            WriteOutcome::NotFound => Err(ApplicationError::NotFound),
+            WriteOutcome::VersionConflict => Err(ApplicationError::VersionConflict),
+            other => Err(ApplicationError::Repository(RepositoryError::Unexpected(
+                format!("unsupported write outcome: {other:?}"),
+            ))),
         }
     }
 
@@ -233,6 +269,8 @@ mod tests {
     struct FakeTodoRepository {
         todos: Mutex<BTreeMap<TodoId, Todo>>,
         fail: AtomicBool,
+        force_update_conflict: AtomicBool,
+        force_delete_conflict: AtomicBool,
     }
 
     impl FakeTodoRepository {
@@ -240,11 +278,21 @@ mod tests {
             Self {
                 todos: Mutex::new(todos.into_iter().map(|t| (t.id(), t)).collect()),
                 fail: AtomicBool::new(false),
+                force_update_conflict: AtomicBool::new(false),
+                force_delete_conflict: AtomicBool::new(false),
             }
         }
 
         fn fail(&self) {
             self.fail.store(true, Ordering::SeqCst);
+        }
+
+        fn force_update_conflict(&self) {
+            self.force_update_conflict.store(true, Ordering::SeqCst);
+        }
+
+        fn force_delete_conflict(&self) {
+            self.force_delete_conflict.store(true, Ordering::SeqCst);
         }
 
         fn check_failure(&self) -> Result<(), RepositoryError> {
@@ -293,16 +341,48 @@ mod tests {
             Ok(TodoPage { items, total })
         }
 
-        async fn update(&self, todo: &Todo) -> Result<bool, RepositoryError> {
+        async fn update(
+            &self,
+            todo: &Todo,
+            expected_version: u64,
+        ) -> Result<WriteOutcome, RepositoryError> {
             self.check_failure()?;
+            if self.force_update_conflict.load(Ordering::SeqCst) {
+                return Ok(WriteOutcome::VersionConflict);
+            }
             let mut todos = self.todos.lock().expect("fake lock poisoned");
-            Ok(todos.insert(todo.id(), todo.clone()).is_some())
+            match todos.get(&todo.id()) {
+                None => Ok(WriteOutcome::NotFound),
+                Some(existing) if existing.version() != expected_version => {
+                    Ok(WriteOutcome::VersionConflict)
+                }
+                Some(_) => {
+                    todos.insert(todo.id(), todo.clone());
+                    Ok(WriteOutcome::Applied)
+                }
+            }
         }
 
-        async fn delete(&self, id: TodoId) -> Result<bool, RepositoryError> {
+        async fn delete(
+            &self,
+            id: TodoId,
+            expected_version: u64,
+        ) -> Result<WriteOutcome, RepositoryError> {
             self.check_failure()?;
+            if self.force_delete_conflict.load(Ordering::SeqCst) {
+                return Ok(WriteOutcome::VersionConflict);
+            }
             let mut todos = self.todos.lock().expect("fake lock poisoned");
-            Ok(todos.remove(&id).is_some())
+            match todos.get(&id) {
+                None => Ok(WriteOutcome::NotFound),
+                Some(existing) if existing.version() != expected_version => {
+                    Ok(WriteOutcome::VersionConflict)
+                }
+                Some(_) => {
+                    todos.remove(&id);
+                    Ok(WriteOutcome::Applied)
+                }
+            }
         }
 
         async fn ping(&self) -> Result<(), RepositoryError> {
@@ -357,6 +437,7 @@ mod tests {
             Some("details")
         );
         assert!(!todo.is_completed());
+        assert_eq!(todo.version(), example_api_domain::INITIAL_VERSION);
         assert_eq!(
             todo.created_at(),
             OffsetDateTime::from_unix_timestamp(1_700_000_000).expect("valid timestamp")
@@ -433,6 +514,7 @@ mod tests {
                     description: Some(String::new()),
                     completed: Some(true),
                 },
+                Some(created.version()),
             )
             .await
             .expect("update succeeds");
@@ -443,6 +525,7 @@ mod tests {
             "empty input clears description"
         );
         assert!(updated.is_completed());
+        assert_eq!(updated.version(), created.version() + 1);
         assert_eq!(updated.created_at(), created.created_at());
         assert_eq!(
             updated.updated_at(),
@@ -467,6 +550,7 @@ mod tests {
                     completed: Some(true),
                     ..UpdateTodo::default()
                 },
+                Some(created.version()),
             )
             .await
             .expect("update succeeds");
@@ -489,6 +573,7 @@ mod tests {
                     title: Some(" ".to_owned()),
                     ..UpdateTodo::default()
                 },
+                Some(1),
             )
             .await
             .expect_err("invalid title must fail");
@@ -511,12 +596,16 @@ mod tests {
                     completed: Some(true),
                     ..UpdateTodo::default()
                 },
+                Some(1),
             )
             .await
             .expect_err("unknown id");
         assert!(matches!(update_error, ApplicationError::NotFound));
 
-        let delete_error = svc.delete(TodoId::new()).await.expect_err("unknown id");
+        let delete_error = svc
+            .delete(TodoId::new(), Some(1))
+            .await
+            .expect_err("unknown id");
         assert!(matches!(delete_error, ApplicationError::NotFound));
     }
 
@@ -530,7 +619,9 @@ mod tests {
             .create(create_input("Temporary", None))
             .await
             .expect("create succeeds");
-        svc.delete(todo.id()).await.expect("delete succeeds");
+        svc.delete(todo.id(), Some(todo.version()))
+            .await
+            .expect("delete succeeds");
         assert!(
             repo.find_by_id(todo.id())
                 .await
@@ -585,6 +676,7 @@ mod tests {
                         completed: Some(true),
                         ..UpdateTodo::default()
                     },
+                    Some(todo.version()),
                 )
                 .await
                 .expect("update succeeds");
@@ -659,5 +751,134 @@ mod tests {
         svc.check_readiness()
             .await
             .expect("healthy repository must pass readiness");
+    }
+
+    #[tokio::test]
+    async fn update_rejects_stale_version_without_persisting() {
+        let repo = Arc::new(FakeTodoRepository::default());
+        let clock = Arc::new(FixedClock::new(1));
+        let svc = service(Arc::clone(&repo), clock);
+
+        let created = svc
+            .create(create_input("Stable", None))
+            .await
+            .expect("create succeeds");
+        let error = svc
+            .update(
+                created.id(),
+                UpdateTodo {
+                    completed: Some(true),
+                    ..UpdateTodo::default()
+                },
+                Some(created.version() + 1),
+            )
+            .await
+            .expect_err("stale version must be rejected");
+        assert!(
+            matches!(error, ApplicationError::VersionConflict),
+            "unexpected error: {error:?}"
+        );
+        assert_eq!(
+            repo.find_by_id(created.id())
+                .await
+                .expect("find succeeds")
+                .as_ref(),
+            Some(&created),
+            "a rejected update must leave the stored todo unchanged"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_without_expected_version_uses_loaded_version() {
+        let repo = Arc::new(FakeTodoRepository::default());
+        let clock = Arc::new(FixedClock::new(1));
+        let svc = service(repo, clock);
+
+        let created = svc
+            .create(create_input("Any version", None))
+            .await
+            .expect("create succeeds");
+        let updated = svc
+            .update(
+                created.id(),
+                UpdateTodo {
+                    completed: Some(true),
+                    ..UpdateTodo::default()
+                },
+                None,
+            )
+            .await
+            .expect("wildcard update succeeds");
+        assert!(updated.is_completed());
+        assert_eq!(updated.version(), created.version() + 1);
+    }
+
+    #[tokio::test]
+    async fn delete_rejects_stale_version() {
+        let repo = Arc::new(FakeTodoRepository::default());
+        let clock = Arc::new(FixedClock::new(1));
+        let svc = service(Arc::clone(&repo), clock);
+
+        let created = svc
+            .create(create_input("Keep me", None))
+            .await
+            .expect("create succeeds");
+        let error = svc
+            .delete(created.id(), Some(created.version() + 1))
+            .await
+            .expect_err("stale version must be rejected");
+        assert!(
+            matches!(error, ApplicationError::VersionConflict),
+            "unexpected error: {error:?}"
+        );
+        assert!(
+            repo.find_by_id(created.id())
+                .await
+                .expect("find succeeds")
+                .is_some(),
+            "a rejected delete must keep the todo"
+        );
+
+        svc.delete(created.id(), Some(created.version()))
+            .await
+            .expect("current version must delete");
+    }
+
+    #[tokio::test]
+    async fn repository_version_conflicts_map_to_version_conflict() {
+        let repo = Arc::new(FakeTodoRepository::default());
+        let clock = Arc::new(FixedClock::new(1));
+        let svc = service(Arc::clone(&repo), clock);
+
+        let created = svc
+            .create(create_input("Raced", None))
+            .await
+            .expect("create succeeds");
+        repo.force_update_conflict();
+        let update_error = svc
+            .update(
+                created.id(),
+                UpdateTodo {
+                    completed: Some(true),
+                    ..UpdateTodo::default()
+                },
+                Some(created.version()),
+            )
+            .await
+            .expect_err("repository conflict must surface");
+        assert!(
+            matches!(update_error, ApplicationError::VersionConflict),
+            "unexpected error: {update_error:?}"
+        );
+
+        repo.force_delete_conflict();
+        let delete_error = svc
+            .delete(created.id(), Some(created.version()))
+            .await
+            .expect_err("repository conflict must surface");
+        assert!(
+            matches!(delete_error, ApplicationError::VersionConflict),
+            "unexpected error: {delete_error:?}"
+        );
     }
 }

@@ -21,5 +21,7 @@ pub mod todo;
 
 pub use clock::Clock;
 pub use error::DomainError;
-pub use repository::{ListTodosQuery, RepositoryError, TodoPage, TodoRepository};
-pub use todo::{DescriptionChange, Todo, TodoChanges, TodoDescription, TodoId, TodoTitle};
+pub use repository::{ListTodosQuery, RepositoryError, TodoPage, TodoRepository, WriteOutcome};
+pub use todo::{
+    DescriptionChange, INITIAL_VERSION, Todo, TodoChanges, TodoDescription, TodoId, TodoTitle,
+};

@@ -67,6 +67,9 @@ pub struct TodoResponse {
     pub description: Option<String>,
     /// Completion flag.
     pub completed: bool,
+    /// Optimistic-concurrency version, also exposed in the `ETag` header.
+    #[schema(example = 1, minimum = 1)]
+    pub version: u64,
     /// Creation timestamp in RFC 3339 format (UTC).
     #[schema(format = DateTime, example = "2026-12-22T10:00:00Z")]
     pub created_at: String,
@@ -109,6 +112,7 @@ impl From<&Todo> for TodoResponse {
             title: todo.title().as_str().to_owned(),
             description: todo.description().map(|d| d.as_str().to_owned()),
             completed: todo.is_completed(),
+            version: todo.version(),
             created_at: rfc3339(todo.created_at()),
             updated_at: rfc3339(todo.updated_at()),
         }
